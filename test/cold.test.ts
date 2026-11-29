@@ -10,12 +10,14 @@ import {
   COLD_MIN_TOKENS,
   coldRebuildFor,
   describeAction,
+  FULL_CONTEXT_RATIO,
+  fullReason,
   isCold,
   memoryHead,
   recentFiles,
 } from "../src/core/cold.ts";
 import { AgentRuntime } from "../src/core/runtime.ts";
-import { oarHarness } from "../src/harness/harness.ts";
+import { type HarnessEvents, oarHarness } from "../src/harness/harness.ts";
 import { type Chat, Store } from "../src/store/store.ts";
 import { messageIds, until } from "./helpers.ts";
 
@@ -230,6 +232,12 @@ describe("cold start in the runtime", () => {
   let logs: string[];
   let runtime: AgentRuntime;
   let seq = 0;
+  /** What each opened session was told to report, newest last. */
+  let opened: HarnessEvents[];
+  /** The context the sessions report, standing in for a harness's `contextUsage()`. */
+  let context: { tokens: number | null; window: number | null };
+  /** Runs inside a turn, before the agent answers; returning false leaves the input unanswered. */
+  let during: ((turn: number) => boolean | undefined) | undefined;
 
   const start = (rebuild: boolean, refuseResume?: string) => {
     const base = scriptedRuntime({
@@ -239,6 +247,10 @@ describe("cold start in the runtime", () => {
         await t.tool("Bash", '{"command":"ls notes"}');
         if (hold) await hold;
         record.steered = [...t.steered];
+        if (during?.(turns.length) === false) {
+          t.say("He");
+          return;
+        }
         // The agent answers what it was given, so Mingle has nothing to nudge about.
         for (const id of messageIds([t.input, ...t.steered].join("\n"))) store.moveInbound([id], "reply");
         t.say("ok");
@@ -254,7 +266,23 @@ describe("cold start in the runtime", () => {
     };
     runtime = new AgentRuntime(agentId, {
       store,
-      harness: oarHarness({ require: () => scripted }),
+      harness: (() => {
+        const harness = oarHarness({ require: () => scripted });
+        return {
+          ...harness,
+          open: async (options, events) => {
+            opened.push(events);
+            const session = await harness.open(options, events);
+            return {
+              ...session,
+              id: session.id,
+              resumed: session.resumed,
+              contextTokens: () => context.tokens ?? session.contextTokens?.() ?? null,
+              contextWindow: () => context.window,
+            };
+          },
+        };
+      })(),
       homeDir: home,
       env: () => ({}),
       signIn: () => "scripted",
@@ -302,6 +330,9 @@ describe("cold start in the runtime", () => {
     turns = [];
     hold = undefined;
     logs = [];
+    opened = [];
+    context = { tokens: null, window: null };
+    during = undefined;
   });
 
   afterEach(async () => {
@@ -417,5 +448,110 @@ describe("cold start in the runtime", () => {
     expect(turns[1]?.steered.join("\n")).toContain(`msg=${interjection.id}`);
     expect(turns[1]?.steered.join("\n")).not.toContain("## New input");
     expect(store.agent(agentId)?.sessionId).toBe(session);
+  });
+
+  it("opens a fresh session with a built context once the harness says its compaction failed", async () => {
+    start(false);
+    const first = send("Which route on Saturday?");
+    await settled(1);
+    const oldSession = store.agent(agentId)?.sessionId;
+    (opened.at(-1) as HarnessEvents).onCompaction?.("failed", "threshold", "Summarization failed: token cap");
+    expect(logs.some((l) => l.includes("compaction failed (threshold: Summarization failed: token cap)"))).toBe(true);
+
+    const second = send("What time do we meet?");
+    await settled(2);
+    const input = turns[1]?.input ?? "";
+    expect(turns[1]?.resume).toBeUndefined();
+    expect(input).toContain(`msg=${first.id}`);
+    expect(input.indexOf(`msg=${second.id}`)).toBeGreaterThan(input.indexOf("## New input"));
+    expect(store.agent(agentId)?.sessionId).not.toBe(oldSession);
+    expect(store.previousSessionId(agentId)).toBe(oldSession);
+    expect(logs.some((l) => l.includes("session full (compaction failed: Summarization failed: token cap)"))).toBe(
+      true,
+    );
+
+    // The fresh session has room: the input after it stays in it.
+    send("And where?");
+    await settled(3);
+    expect(turns[2]?.input).not.toContain("## New input");
+  });
+
+  it("keeps the session when a later compaction succeeded", async () => {
+    start(false);
+    send("Which route on Saturday?");
+    await settled(1);
+    const session = store.agent(agentId)?.sessionId;
+    const events = opened.at(-1) as HarnessEvents;
+    events.onCompaction?.("failed", "threshold", "provider error");
+    events.onCompaction?.("completed", "threshold");
+    send("What time do we meet?");
+    await settled(2);
+    expect(turns[1]?.input).not.toContain("## New input");
+    expect(store.agent(agentId)?.sessionId).toBe(session);
+  });
+
+  it("starts over when the context fills the window, whatever the idle", async () => {
+    start(false);
+    send("Which route on Saturday?");
+    await settled(1);
+    const session = store.agent(agentId)?.sessionId;
+    context = { tokens: 996_049, window: 1_000_000 };
+    send("What time do we meet?");
+    await settled(2);
+    expect(turns[1]?.resume).toBeUndefined();
+    expect(turns[1]?.input).toContain("## New input");
+    expect(store.agent(agentId)?.sessionId).not.toBe(session);
+    expect(logs.some((l) => l.includes("session full (context 996049/1000000 tokens)"))).toBe(true);
+  });
+
+  it("leaves a large context that still has room to the harness", async () => {
+    start(false);
+    send("Which route on Saturday?");
+    await settled(1);
+    const session = store.agent(agentId)?.sessionId;
+    context = { tokens: 983_973, window: 1_000_000 };
+    send("What time do we meet?");
+    await settled(2);
+    expect(turns[1]?.input).not.toContain("## New input");
+    expect(store.agent(agentId)?.sessionId).toBe(session);
+  });
+
+  it("answers in a fresh session when a full one could not (earayu/Mingle#222)", async () => {
+    // Pi with its context at the window: the reply stops after one token, and the
+    // compact-and-retry that follows fails, so the message goes unanswered.
+    during = (turn) => {
+      if (turn !== 1) return undefined;
+      (opened.at(-1) as HarnessEvents).onCompaction?.(
+        "failed",
+        "overflow",
+        "Context overflow recovery failed after one compact-and-retry attempt.",
+      );
+      return false;
+    };
+    start(false);
+    const message = send("Which route on Saturday?");
+    await settled(2);
+    // The reminder about it goes to a fresh session that carries the conversation.
+    expect(turns[1]?.resume).toBeUndefined();
+    expect(turns[1]?.input).toContain("## New input");
+    expect(turns[1]?.input).toContain(`msg=${message.id}`);
+    await until(() => store.message(message.id)?.state === "replied");
+    expect(logs.some((l) => l.includes("gave up"))).toBe(false);
+  });
+});
+
+describe("full session", () => {
+  it("is full when the harness reports no room, or the context reaches the window", () => {
+    expect(fullReason({ tokens: null, contextWindow: null })).toBeUndefined();
+    expect(fullReason({ noRoom: "compaction failed: x", tokens: null, contextWindow: null })).toBe(
+      "compaction failed: x",
+    );
+    expect(fullReason({ tokens: 1_000_000 * FULL_CONTEXT_RATIO, contextWindow: 1_000_000 })).toBe(
+      "context 990000/1000000 tokens",
+    );
+    // Past Pi's own threshold (window minus 16K) but short of the window: compaction's turn.
+    expect(fullReason({ tokens: 983_973, contextWindow: 1_000_000 })).toBeUndefined();
+    expect(fullReason({ tokens: 500, contextWindow: null })).toBeUndefined();
+    expect(fullReason({ tokens: 500, contextWindow: 0 })).toBeUndefined();
   });
 });

@@ -116,6 +116,7 @@ erDiagram
 
 - 应用重启后用 OAR 的 `resume` 恢复同一会话。
 - 上下文接近上限时由 harness 自身压缩；压缩前提示 Agent 更新 `MEMORY.md`。
+- **会话满了时换新会话。** harness 的压缩可能自己失败而不报错：Pi 在 100 万 token 窗口里到 `窗口 - reserveTokens`（98.4%）才压缩，把除最近 2 万 token 外的全部历史放进一次总结请求，这个请求本身就贴着窗口上限（按 pi-coding-agent 1.6 源码推算，未实测），压缩失败只发事件、不写会话记录；上下文再涨到离窗口不到约 4K token 时，pi-ai 把 `max_tokens` 压到 1，每轮回复只出 1 个 token 就被 `stop=length` 截断，溢出恢复的“压缩后重试”同样失败，Agent 再也答不出（earayu/Mingle#222）。所以 Mingle 自己看三个信号：harness 报告压缩失败（OAR 的 `compaction_ended` `failed`，原样记一行 `compaction failed (触发: 原因)` 日志，之后压缩成功就作废）；一轮因 `input_too_large` 失败；会话上下文到了窗口的 99%（`contextUsage()` 的 `tokens` 和 `contextWindow`，任一不知道时不判断，比各 harness 自己的压缩阈值都晚，只兜底，不抢 harness 的活）。有任一信号，下一条输入（包括因没回复而发的提醒）不再续用这个会话，而是像冷启动那样新开一个，第一条输入带上同样的构建上下文，日志记 `session full (原因): opened … in place of …`。这条不受冷启动开关影响，也不要求空闲；正在工作时进来的插话照常送进当前一轮。被换掉的会话同样存在 `previous_session_id`。线（4.13）同理：线的会话满了，下一次跟进开新会话，从任务说明开始。
 - 会话损坏或更换 harness 时新建会话，Agent 靠 `MEMORY.md` 和消息记录恢复。会话可丢，Agent 不丢。
 - `resume` 恢复不了原会话时（会话不存在，或 harness 拒绝恢复这一个会话，比如 Pi 的记录里有未注册的待执行工具、DSH 的会话存在别的目录）新建会话代替它，下一条输入带上和冷启动相同的构建上下文（`MEMORY.md`、最近消息和动作），而不是每条消息都重试同一次注定失败的恢复。只有新会话也打不开时才报 `harness_incompatible`，日志里写明 harness 拒绝的是哪个设置。Grok 每次 `resume` 都拒绝追加的系统提示词，但会沿用会话保存的那份：恢复时不再追加。
 

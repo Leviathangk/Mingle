@@ -64,6 +64,30 @@ export function isCold(
   return now - state.idleSince > policy.idleMs && state.tokens > policy.minTokens;
 }
 
+/**
+ * A context this close to the model's window leaves no room to answer: the harness should have
+ * compacted well before it (Pi at window minus 16K, Claude Code and Codex earlier still), so
+ * reaching it means its compaction is not working (earayu/Mingle#222).
+ */
+export const FULL_CONTEXT_RATIO = 0.99;
+
+/**
+ * Why the session can no longer take an input, or undefined while it can (docs/spec.md 4.1): the
+ * harness reported its own compaction failed, or the context reached `FULL_CONTEXT_RATIO` of the
+ * window. Unknown sizes never count as full.
+ */
+export function fullReason(state: {
+  /** Why the harness said there is no room: a failed compaction, or a turn too large for the context. */
+  readonly noRoom?: string;
+  readonly tokens: number | null;
+  readonly contextWindow: number | null;
+}): string | undefined {
+  if (state.noRoom !== undefined) return state.noRoom;
+  const { tokens, contextWindow } = state;
+  if (tokens === null || contextWindow === null || contextWindow <= 0) return undefined;
+  return tokens >= contextWindow * FULL_CONTEXT_RATIO ? `context ${tokens}/${contextWindow} tokens` : undefined;
+}
+
 /** One thing the agent did: a tool call, as the harness reported it. */
 export interface Action {
   readonly at: number;

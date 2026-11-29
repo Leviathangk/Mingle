@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type { Harness, HarnessSession, TurnEnd } from "../harness/harness.ts";
 import type { Agent, Store, Task } from "../store/store.ts";
+import { fullReason } from "./cold.ts";
 
 /**
  * Several things at once (docs/spec.md 4.13). An agent's main session talks with people; work that
@@ -88,6 +89,13 @@ interface Line {
   turning: boolean;
   /** Checks on background work after a turn ended with some still running. */
   watch?: ReturnType<typeof setInterval> | undefined;
+  /** Its harness reported a failed compaction, or a turn too large for the context: why. */
+  noRoom?: string | undefined;
+  /**
+   * Why its session is too full to go on (docs/spec.md 4.1, earayu/Mingle#222): the next run opens
+   * a fresh one that starts from the brief, instead of resuming a context with no room left.
+   */
+  full?: string | undefined;
 }
 
 export class Lines {
@@ -331,9 +339,38 @@ export class Lines {
       onTurnEnded: (outcome: TurnEnd) => {
         if (gen !== line.generation) return;
         line.turning = false;
+        if (outcome.kind === "failed" && outcome.failure === "input_too_large") {
+          line.noRoom ??= `input too large${outcome.reason ? `: ${outcome.reason}` : ""}`;
+        }
+        // Judged while the session is still open: a rested line has no session to ask later.
+        line.full ??= fullReason({
+          ...(line.noRoom !== undefined ? { noRoom: line.noRoom } : {}),
+          tokens: line.session?.contextTokens?.() ?? null,
+          contextWindow: line.session?.contextWindow?.() ?? null,
+        });
         void this.ended(line, outcome);
       },
+      onCompaction: (outcome: "completed" | "aborted" | "failed", trigger?: string, reason?: string) => {
+        if (gen !== line.generation) return;
+        if (outcome === "failed") {
+          line.noRoom = `compaction failed${reason ? `: ${reason}` : ""}`;
+          this.deps.log?.(`line ${task.id}: compaction failed (${trigger ?? "auto"}${reason ? `: ${reason}` : ""})`);
+        } else if (outcome === "completed") line.noRoom = undefined;
+      },
     };
+    const full = line.full;
+    line.full = undefined;
+    line.noRoom = undefined;
+    if (full && task.sessionId) {
+      this.deps.log?.(`line ${task.id}: session full (${full}); starting over from the brief`);
+      try {
+        return await this.deps.harness.open({ ...options, resume: null }, events);
+      } catch (error) {
+        // Still full: the next run tries a fresh session again rather than the full one.
+        line.full = full;
+        throw error;
+      }
+    }
     try {
       return await this.deps.harness.open({ ...options, resume: task.sessionId }, events);
     } catch (error) {
@@ -366,6 +403,12 @@ export class Lines {
       if (store.message(id)?.state === "delivered") line.pending.push(input);
     }
     line.steered.clear();
+    // Too full to take the next input: a fresh session takes it, from the brief.
+    if (line.pending.length && line.session && line.full) {
+      await this.letGo(line, false);
+      void this.run(line);
+      return;
+    }
     if (line.pending.length && line.session) {
       const input = line.pending.join("\n\n");
       line.pending = [];
