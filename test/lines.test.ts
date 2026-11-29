@@ -736,6 +736,80 @@ describe("lines", () => {
     await lines.close();
   });
 
+  it("starts a line over from its brief when its harness could not compact (earayu/Mingle#222)", async () => {
+    current = await rig(async () => {});
+    const { channel, mingle, agentId } = current;
+    channel.receive({ text: "@Alex hi" });
+    await until(() => mingle.store.agentChats(agentId).length > 0);
+    const chat = mingle.store.agentChats(agentId)[0];
+    const from = mingle.store.chatMessages(chat?.id as string, 1)[0]?.id as string;
+    const delivered: string[] = [];
+    const resumes: (string | null | undefined)[] = [];
+    let events: HarnessEvents | undefined;
+    const harness = {
+      open: async (options: { resume?: string | null }, e: HarnessEvents) => {
+        events = e;
+        resumes.push(options.resume);
+        return {
+          id: `s${resumes.length}`,
+          resumed: Boolean(options.resume),
+          deliver: async (input: string) => {
+            delivered.push(input);
+            e.onTurnStarted();
+            return { outcome: "prompted" as const };
+          },
+          abort: async () => false,
+          dispose: async () => {},
+        };
+      },
+    } as unknown as Harness;
+    const logs: string[] = [];
+    const lines = new Lines({
+      store: mingle.store,
+      harness,
+      dir: () => join(current?.home as string, "lines-full"),
+      manual: () => "",
+      env: () => ({}),
+      agentEnv: () => undefined,
+      note: () => {},
+      unanswered: () => [],
+      paused: () => false,
+      log: (line) => logs.push(line),
+    });
+    const task = mingle.store.createLineTask({
+      agentId,
+      title: "Job",
+      fromMessage: from,
+      fromChat: chat?.id as string,
+      brief: "go",
+    });
+    lines.start(task);
+    await until(() => delivered.length === 1);
+    events?.onCompaction?.("failed", "overflow", "Context overflow recovery failed");
+    events?.onTurnEnded({ kind: "completed" });
+    await until(() => mingle.store.taskById(task.id)?.lineState === "idle");
+
+    // The follow-up does not resume the full session: a fresh one starts from the brief.
+    lines.wake(task.id, "also check safari");
+    await until(() => delivered.length === 2);
+    expect(resumes).toEqual([null, null]);
+    expect(delivered[1]).toContain("go");
+    expect(delivered[1]).toContain("also check safari");
+    expect(logs.some((l) => l.includes("session full (compaction failed: Context overflow recovery failed)"))).toBe(
+      true,
+    );
+    expect(mingle.store.taskById(task.id)?.sessionId).toBe("s2");
+
+    // With room again, the next follow-up resumes it.
+    events?.onTurnEnded({ kind: "completed" });
+    await until(() => mingle.store.taskById(task.id)?.lineState === "idle");
+    lines.wake(task.id, "and firefox");
+    await until(() => delivered.length === 3);
+    expect(resumes.at(-1)).toBe("s2");
+    expect(delivered[2]).toBe("and firefox");
+    await lines.close();
+  });
+
   it("guides the main session to hand off long work, and a line to stay on its task", () => {
     const main = renderManual("Alex", "", "darwin");
     expect(main).toContain("## Doing long work");

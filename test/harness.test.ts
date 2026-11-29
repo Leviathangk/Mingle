@@ -619,10 +619,20 @@ describe("stopping work", () => {
         onTurnStarted: (self) => seen.push(self ? "self" : "prompted"),
         onTurnEnded: (outcome) => seen.push(`ended:${outcome.kind}`),
         onActivity: () => {},
+        onCompaction: (outcome, trigger, reason) => seen.push(`compaction:${outcome}:${trigger}:${reason}`),
       },
     );
     return { opening, emit: (event: Record<string, unknown>) => emit(event), calls, seen };
   };
+
+  it("passes on how the harness's own compaction ended (earayu/Mingle#222)", async () => {
+    const { opening, emit, seen } = driven();
+    await opening;
+    emit({ kind: "compaction_started", trigger: "threshold" });
+    emit({ kind: "compaction_ended", outcome: "failed", trigger: "threshold", reason: "token cap" });
+    emit({ kind: "compaction_ended", outcome: "completed", trigger: "overflow" });
+    expect(seen).toEqual(["compaction:failed:threshold:token cap", "compaction:completed:overflow:undefined"]);
+  });
 
   it("reports a turn the harness begins on its own, once", async () => {
     const { opening, emit, seen } = driven();

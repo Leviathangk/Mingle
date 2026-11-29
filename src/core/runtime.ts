@@ -7,6 +7,7 @@ import {
   type ColdPolicy,
   DEFAULT_COLD_POLICY,
   describeAction,
+  fullReason,
   isCold,
   RECENT_ACTIONS,
 } from "./cold.ts";
@@ -235,6 +236,12 @@ export class AgentRuntime {
    * where it was instead of starting from nothing.
    */
   private replaced = false;
+  /**
+   * The open session's harness reported its own compaction failed (its reason), or a turn failed
+   * on an input too large for the context: compacting cannot make room, so the next input goes to
+   * a fresh session (docs/spec.md 4.1, earayu/Mingle#222).
+   */
+  private noRoom: string | undefined;
   /** The sign-in the open session runs on; events report under it, whatever config changes to. */
   private sessionSignIn: string;
   /** Bumped when a session is replaced or disposed: a retired session's events are dropped. */
@@ -525,11 +532,13 @@ export class AgentRuntime {
     const messageIdsInBatch = batch.flatMap((p) => (p.kind === "message" ? [p.id] : []));
     let session: HarnessSession;
     let context = "";
+    let full: string | undefined;
     try {
       const cold = this.running ? undefined : this.coldCheck();
-      if (cold?.rebuild) {
+      full = this.running ? undefined : this.fullCheck();
+      if (cold?.rebuild || full) {
         context = this.coldContext(messageIdsInBatch);
-        session = await this.reopenFresh(cold.tokens);
+        session = await this.reopenFresh(cold?.tokens ?? this.session?.contextTokens?.() ?? null, full);
       } else {
         session = await this.ensureSession();
         if (this.replaced) context = this.coldContext(messageIdsInBatch);
@@ -537,6 +546,8 @@ export class AgentRuntime {
       this.replaced = false;
     } catch (error) {
       this.coldTurn = undefined;
+      // The fresh session did not open: the old one, resumed next time, is still full.
+      if (full) this.noRoom ??= full;
       this.lose(batch, error);
       throw error;
     }
@@ -634,6 +645,22 @@ export class AgentRuntime {
     return { rebuild, tokens };
   }
 
+  /**
+   * Why the session is too full to take the next input (docs/spec.md 4.1), or undefined. A harness
+   * whose compaction fails keeps answering into a context that has no room left: Pi went on for
+   * days ending every turn after one token (earayu/Mingle#222). A fresh session is the way out.
+   */
+  private fullCheck(): string | undefined {
+    const session = this.session;
+    // The process is gone (it exited, or was stopped as stuck): what it said about its room still holds.
+    if (!session) return this.noRoom;
+    return fullReason({
+      ...(this.noRoom !== undefined ? { noRoom: this.noRoom } : {}),
+      tokens: session.contextTokens?.() ?? null,
+      contextWindow: session.contextWindow?.() ?? null,
+    });
+  }
+
   private coldContext(exclude: readonly string[]): string {
     return buildColdContext({
       store: this.deps.store,
@@ -651,7 +678,7 @@ export class AgentRuntime {
    * previous one, so the switch can be undone. If the fresh one fails to open, the agent still
    * points at the old session, and the next input resumes it.
    */
-  private async reopenFresh(tokens: number | null): Promise<HarnessSession> {
+  private async reopenFresh(tokens: number | null, full?: string): Promise<HarnessSession> {
     const old = this.session;
     // The cold session's events are ignored from here on, as on any replacement.
     this.generation++;
@@ -662,7 +689,9 @@ export class AgentRuntime {
     });
     const session = await this.opening;
     this.deps.log?.(
-      `${this.agentId}: cold start: opened ${session.id} in place of ${old?.id ?? "none"} (context ${tokens ?? "?"} tokens)`,
+      full
+        ? `${this.agentId}: session full (${full}): opened ${session.id} in place of ${old?.id ?? "none"}`
+        : `${this.agentId}: cold start: opened ${session.id} in place of ${old?.id ?? "none"} (context ${tokens ?? "?"} tokens)`,
     );
     return session;
   }
@@ -895,6 +924,9 @@ export class AgentRuntime {
           if (outcome.kind === "failed") {
             const failure = outcome.failure ?? "unknown";
             this.deps.log?.(`${this.agentId}: turn failed (${failure}${outcome.reason ? `: ${outcome.reason}` : ""})`);
+            // The context has no room left for any input: the next one gets a fresh session.
+            if (failure === "input_too_large")
+              this.noRoom ??= `input too large${outcome.reason ? `: ${outcome.reason}` : ""}`;
             if (failure === "runtime_exited") {
               // The child process is gone: drop the dead handle so the next turn opens a fresh one.
               this.generation++;
@@ -934,6 +966,19 @@ export class AgentRuntime {
         onProgress: () => {
           if (gen === this.generation) this.lastProgress = this.now();
         },
+        onCompaction: (outcome, trigger, reason) => {
+          if (this.disposed || gen !== this.generation) return;
+          if (outcome === "failed") {
+            // Silent until now, which left a full session answering nothing (earayu/Mingle#222).
+            this.noRoom = `compaction failed${reason ? `: ${reason}` : ""}`;
+            this.deps.log?.(
+              `${this.agentId}: compaction failed (${trigger ?? "auto"}${reason ? `: ${reason}` : ""}); the next input opens a fresh session`,
+            );
+          } else if (outcome === "completed") {
+            this.noRoom = undefined;
+            this.deps.log?.(`${this.agentId}: compacted (${trigger ?? "auto"})`);
+          }
+        },
         onTurnUsage: (usage) => {
           if (gen !== this.generation) return;
           const cold = this.coldTurn;
@@ -959,6 +1004,8 @@ export class AgentRuntime {
     }
     // A new conversation has seen nobody's note yet.
     if (!session.resumed) this.introduced.clear();
+    // A new conversation has room again. A resumed one is still as full as it was.
+    if (!session.resumed) this.noRoom = undefined;
     if (fresh) this.deps.store.replaceSession(this.agentId, session.id);
     else this.deps.store.setSessionId(this.agentId, session.id);
     this.session = session;

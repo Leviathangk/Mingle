@@ -133,6 +133,11 @@ export interface HarnessEvents {
    * work and background tasks count too, though they show no activity of their own.
    */
   onProgress?(): void;
+  /**
+   * The harness finished compacting the session's context on its own: `failed` when it could not,
+   * so the context stays as full as it was and the next turn may not fit (earayu/Mingle#222).
+   */
+  onCompaction?(outcome: "completed" | "aborted" | "failed", trigger?: string, reason?: string): void;
 }
 
 /** Tokens one turn used, every model call in it together. */
@@ -153,6 +158,8 @@ export interface HarnessSession {
   deliver(text: string, inputId: string): Promise<{ outcome: DeliverOutcome; reason?: string }>;
   /** Tokens in the session's context as the harness last reported it; null before it has. */
   contextTokens?(): number | null;
+  /** The model's context window in tokens as the harness last reported it; null when it has not. */
+  contextWindow?(): number | null;
   /**
    * Background tasks (commands, subagents) the session started and still runs. Claude Code begins a
    * turn of its own when one ends, so the session must stay open until then.
@@ -918,6 +925,9 @@ export function oarHarness(source: RuntimeSource = defaultRuntimes, options: { v
             });
             break;
           }
+          case "compaction_ended":
+            events.onCompaction?.(event.outcome, event.trigger, event.reason);
+            break;
           case "tool_call_started":
             events.onActivity("tool", (event as { tool?: string }).tool);
             break;
@@ -942,6 +952,9 @@ export function oarHarness(source: RuntimeSource = defaultRuntimes, options: { v
         },
         contextTokens() {
           return session.contextUsage?.().value?.tokens ?? null;
+        },
+        contextWindow() {
+          return session.contextUsage?.().value?.contextWindow ?? null;
         },
         background() {
           return tasks.size;
