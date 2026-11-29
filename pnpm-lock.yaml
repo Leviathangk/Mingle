@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@botiverse/oar@0.136.0': 7cf31ed56284a89add16a6efb6be4d0284a552db1583839741a9778cf50435c7
+  '@botiverse/oar@0.136.0': 0ddc7b3f782707da91c178ee280c54b180bcfd066c45dd1baa9b425ee1d68903
 
 importers:
 
@@ -13,7 +13,7 @@ importers:
     dependencies:
       '@botiverse/oar':
         specifier: 0.136.0
-        version: 0.136.0(patch_hash=7cf31ed56284a89add16a6efb6be4d0284a552db1583839741a9778cf50435c7)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.22.2)(zod@4.6.7)
+        version: 0.136.0(patch_hash=0ddc7b3f782707da91c178ee280c54b180bcfd066c45dd1baa9b425ee1d68903)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.22.2)(zod@4.6.7)
       '@hono/node-server':
         specifier: ^2.1.6
         version: 2.1.6(hono@4.13.17)
@@ -2040,7 +2040,7 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.6':
     optional: true
 
-  '@botiverse/oar@0.136.0(patch_hash=7cf31ed56284a89add16a6efb6be4d0284a552db1583839741a9778cf50435c7)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.22.2)(zod@4.6.7)':
+  '@botiverse/oar@0.136.0(patch_hash=0ddc7b3f782707da91c178ee280c54b180bcfd066c45dd1baa9b425ee1d68903)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.22.2)(zod@4.6.7)':
     dependencies:
       '@agentclientprotocol/sdk': 1.9.0(zod@4.6.7)
       cross-spawn: 7.0.6
