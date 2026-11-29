@@ -11,6 +11,44 @@ index eec2057ab2dad35541b77ac541fe6666ac031019..f37145db6329677e321feed5d5e0c0dd
      resumeKeepsSessionCwd: true,
      isResumeNotFound: (native) => native.code === -32_016 && asRecord(native.data)?.["cognition.ai/errorKind"] === "session_not_found",
      capabilities: { queue: { durable: false }, attribution: "opaque" },
+diff --git a/dist/runtimes/dsh/installation.js b/dist/runtimes/dsh/installation.js
+index cb6638917df7e21dcb3228487c4cf0c2e55bdb5c..a91d3f03ff9cccda4108b3c4e958d5b0d334cabe 100644
+--- a/dist/runtimes/dsh/installation.js
++++ b/dist/runtimes/dsh/installation.js
+@@ -1,7 +1,31 @@
++import path from "node:path";
++import { environmentValue } from "../../shared/environment.js";
++import { environmentHome } from "../../shared/environment-home.js";
+ import { executableInstallation } from "../../shared/installation.js";
+ import { DSH_MINIMUM_VERSION, dshVersionRefusal } from "./version.js";
+-/** `dsh` on PATH or `OAR_DSH_BIN`, verified against DeepSeek Harness `--help` and its prerelease-aware version floor. */
+-export const dshInstallation = executableInstallation("OAR_DSH_BIN", "dsh", [], ["--help"], {
++const DSH_DESKTOP_PRODUCT = "DeepSeek Harness";
++/**
++ * The `dsh` launcher DeepSeek Harness Desktop bundles at
++ * `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows). Registering it on
++ * PATH is optional in Desktop, so a Desktop-only install is found here.
++ */
++export function dshDesktopExecutableCandidates(platform, home, env) {
++    if (platform === "win32") {
++        const configured = environmentValue(env, "LOCALAPPDATA", platform);
++        const local = configured === undefined || configured.length === 0 ? path.win32.join(home, "AppData", "Local") : configured;
++        return [path.win32.join(local, "Programs", DSH_DESKTOP_PRODUCT, "resources", "runtime", "cli", "bin", "dsh.cmd")];
++    }
++    if (platform === "darwin") {
++        const bundled = path.posix.join("Contents", "Resources", "runtime", "cli", "bin", "dsh");
++        return [
++            path.posix.join("/Applications", `${DSH_DESKTOP_PRODUCT}.app`, bundled),
++            path.posix.join(home, "Applications", `${DSH_DESKTOP_PRODUCT}.app`, bundled),
++        ];
++    }
++    return [];
++}
++/** `dsh` on PATH, the Desktop-bundled launcher, or `OAR_DSH_BIN`, verified against DeepSeek Harness `--help` and its prerelease-aware version floor. */
++export const dshInstallation = executableInstallation("OAR_DSH_BIN", "dsh", (env) => dshDesktopExecutableCandidates(process.platform, environmentHome(env), env), ["--help"], {
+     identity: { vendor: "DeepSeek Harness (dsh)", help: /\bUsage:\s+dsh(?:\.exe)?\b|\bDeepSeek Harness\b/iu },
+     versionPolicy: {
+         label: "DSH",
 diff --git a/dist/runtimes/grok/tasks.js b/dist/runtimes/grok/tasks.js
 index b9e4d1190d8b1475af2b38eb755e2d3035cbd64e..24e8fbacd8f0a6c02006363cdb01f3ee299352f0 100644
 --- a/dist/runtimes/grok/tasks.js
