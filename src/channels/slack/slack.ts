@@ -149,6 +149,8 @@ export interface SlackEvent {
   thread_ts?: string;
   parent_user_id?: string;
   files?: SlackFile[];
+  /** `message_changed`: the message as it reads now. */
+  message?: Partial<SlackEvent> & { ts: string };
 }
 
 export function slackChannel(options: SlackOptions = {}): Channel {
@@ -253,6 +255,20 @@ export function slackChannel(options: SlackOptions = {}): Channel {
       let attempt = 0;
 
       const handle = async (event: SlackEvent) => {
+        if (event.type === "message" && event.subtype === "message_changed") {
+          // A bot's streamed reply ends as an edit of its placeholder: the new version is nested.
+          if (!event.message) return;
+          const changed: SlackEvent = {
+            ...event.message,
+            type: "message",
+            channel: event.channel,
+            ...(event.channel_type ? { channel_type: event.channel_type } : {}),
+          };
+          // A copy of the threads: an edit does not bring the bot into a thread.
+          const inbound = await toInbound(changed, auth.user_id, nameOf, new Set(threads), auth.bot_id);
+          if (inbound) events.onMessage({ ...inbound, edited: true });
+          return;
+        }
         const inbound = await toInbound(event, auth.user_id, nameOf, threads, auth.bot_id);
         if (!inbound) return;
         for (const f of event.files ?? []) files.set(f.id, f);

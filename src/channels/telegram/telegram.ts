@@ -75,6 +75,8 @@ export interface TgMessage {
 interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  /** A new version of a message: how a bot's streamed reply replaces its placeholder. */
+  edited_message?: TgMessage;
   my_chat_member?: { chat: TgChat; new_chat_member: { status: string } };
 }
 
@@ -192,7 +194,7 @@ export function telegramChannel(options: TelegramOptions = {}): Channel {
           try {
             const updates = await api.call<TgUpdate[]>(
               "getUpdates",
-              { offset, timeout: pollTimeout, allowed_updates: ["message", "my_chat_member"] },
+              { offset, timeout: pollTimeout, allowed_updates: ["message", "edited_message", "my_chat_member"] },
               stop.signal,
               (pollTimeout + 10) * 1000,
             );
@@ -203,6 +205,9 @@ export function telegramChannel(options: TelegramOptions = {}): Channel {
               if (update.message) {
                 const inbound = toInbound(update.message, me);
                 if (inbound) events.onMessage(inbound);
+              } else if (update.edited_message) {
+                const inbound = toInbound(update.edited_message, me);
+                if (inbound) events.onMessage({ ...inbound, edited: true });
               } else if (update.my_chat_member) {
                 const status = update.my_chat_member.new_chat_member.status;
                 events.onMembership({
