@@ -258,6 +258,53 @@ describe("discord connection", () => {
     await connection.close();
   });
 
+  it("passes on another bot's edited reply as an edit, and skips updates without its text", async () => {
+    const http = fakeHttp(identity);
+    const ws = fakeSockets();
+    const received: InboundMessage[] = [];
+    const connection = await discordChannel({
+      fetch: http.fetchImpl,
+      createSocket: ws.createSocket,
+      backoff: () => 1,
+    }).connect(
+      { token: TOKEN, name: "Alex" },
+      { onMessage: (m) => received.push(m), onState: () => {}, onMembership: () => {} },
+    );
+    ws.push(0, { op: 10, d: { heartbeat_interval: 60_000 } });
+    ws.push(0, {
+      op: 0,
+      s: 1,
+      t: "GUILD_CREATE",
+      d: { id: "G1", name: "Hikers", channels: [{ id: "C1", type: 0, name: "general" }] },
+    });
+    const other = { id: "O1", username: "codex", bot: true };
+    // An embed arriving later: no author, no text.
+    ws.push(0, { op: 0, s: 2, t: "MESSAGE_UPDATE", d: { id: "M7", channel_id: "C1", guild_id: "G1" } });
+    ws.push(0, {
+      op: 0,
+      s: 3,
+      t: "MESSAGE_UPDATE",
+      d: { ...base, id: "M7", type: 19, author: other, content: "The answer" },
+    });
+    // Its own edits are not news to it.
+    ws.push(0, {
+      op: 0,
+      s: 4,
+      t: "MESSAGE_UPDATE",
+      d: { ...base, id: "M8", author: { id: "B1", username: "alex", bot: true }, content: "mine" },
+    });
+    await until(() => received.length === 1, 1000);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      platformId: "M7",
+      text: "The answer",
+      sender: { id: "O1", isBot: true },
+      edited: true,
+    });
+    await connection.close();
+  });
+
   it("reports a missing Message Content intent, and asks for it again once it is on", async () => {
     let flags = 0;
     const http = fakeHttp({

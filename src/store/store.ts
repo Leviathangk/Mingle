@@ -1217,6 +1217,19 @@ export class Store {
     return Boolean(this.db.prepare("SELECT 1 FROM messages WHERE id = ? AND chat_id = ?").get(id, chatId));
   }
 
+  /** The chat this bot knows by the platform's ID, without creating it. */
+  chatByPlatformId(connectionId: string, platformId: string): Chat | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM chats WHERE connection_id = ? AND platform_id = ?")
+      .get(connectionId, platformId) as Row | undefined;
+    return row && toChat(row);
+  }
+
+  /** The sender edited a message received before: keep its latest text. */
+  editInbound(id: string, body: string): void {
+    this.db.prepare("UPDATE messages SET body = ? WHERE id = ? AND direction = 'in'").run(body, id);
+  }
+
   messageByPlatformId(chatId: string, platformId: string): Message | undefined {
     const row = this.db
       .prepare("SELECT * FROM messages WHERE chat_id = ? AND platform_id = ?")

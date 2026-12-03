@@ -255,6 +255,12 @@ export interface InboundMessage {
    * it as background and never answers it, whatever it @-mentions (docs/spec.md 4.2).
    */
   readonly earlier?: true;
+  /**
+   * A new version of a message delivered before: its sender edited it, as bots do when they stream
+   * a reply into a placeholder. The core replaces the text it kept and wakes no one; an edit of a
+   * message it never saw is dropped.
+   */
+  readonly edited?: true;
 }
 
 export interface OutboundMessage {

@@ -1935,10 +1935,29 @@ export class Mingle {
     }
   }
 
+  /**
+   * A message received before, edited by its sender: another bot streaming its answer into a
+   * "Thinking…" placeholder ends with the answer only as an edit. The kept text follows it, so
+   * reading the chat shows what was finally said; an edit wakes no one.
+   */
+  private receiveEdit(connectionId: string, inbound: InboundMessage): void {
+    const chat = this.store.chatByPlatformId(connectionId, inbound.chat.platformId);
+    const parent = inbound.chat.parent && this.store.chatByPlatformId(connectionId, inbound.chat.parent.platformId);
+    const original =
+      (chat && this.store.messageByPlatformId(chat.id, inbound.platformId)) ??
+      (parent ? this.store.messageByPlatformId(parent.id, inbound.platformId) : undefined);
+    if (!original || original.direction !== "in" || original.senderId !== inbound.sender.id) return;
+    if (original.body !== inbound.text) this.store.editInbound(original.id, inbound.text);
+  }
+
   /** One inbound message from a chat app (docs/spec.md 4.2, 4.3, 7.1). */
   receive(connectionId: string, inbound: InboundMessage): void {
     const connection = this.store.connection(connectionId);
     if (!connection) return;
+    if (inbound.edited) {
+      this.receiveEdit(connectionId, inbound);
+      return;
+    }
     // A bot by the platform's word, or one of this computer's agents (a GitHub agent is a plain user account).
     const knownBot = inbound.sender.isBot || this.isLocalBot(connection.platform, inbound.sender.id);
     const parent = inbound.chat.parent

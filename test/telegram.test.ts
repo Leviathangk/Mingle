@@ -202,6 +202,24 @@ describe("telegram connection", () => {
     await connection.close();
   });
 
+  it("asks for edits and passes them on as edits of the message", async () => {
+    const bot = fakeBot();
+    const rec = recorder();
+    const codex = { id: 7, is_bot: true, first_name: "Codex", username: "CodexBot" };
+    bot.push([
+      { update_id: 1, message: message({ message_id: 20, from: codex, text: "Thinking…" }) },
+      { update_id: 2, edited_message: message({ message_id: 20, from: codex, text: "The answer" }) },
+    ]);
+    const connection = await telegramChannel({ fetch: bot.fetchImpl }).connect({ token: TOKEN }, rec.events);
+    await until(() => rec.messages.length === 2);
+    expect(bot.calls.find((c) => c.method === "getUpdates")?.body.allowed_updates).toContain("edited_message");
+    expect(rec.messages.map((m) => [m.platformId, m.text, m.edited])).toEqual([
+      ["20", "Thinking…", undefined],
+      ["20", "The answer", true],
+    ]);
+    await connection.close();
+  });
+
   it("tells a token refused at connect from a network problem", async () => {
     const refused = fakeBot({ getMe: () => ({ ok: false, status: 401, description: "Unauthorized" }) });
     const rec = recorder();

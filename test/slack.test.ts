@@ -240,6 +240,41 @@ describe("slack connection", () => {
     await connection.close();
   });
 
+  it("passes on another bot's edited reply as an edit", async () => {
+    const http = fakeHttp({ "auth.test": auth, "apps.connections.open": () => ({ url: "wss://x" }) });
+    const ws = fakeSocket();
+    const received: InboundMessage[] = [];
+    const connection = await slackChannel({ fetch: http.fetchImpl, createSocket: () => ws.socket }).connect(
+      { botToken: "xoxb-1", appToken: "xapp-1", name: "Alex" },
+      { onMessage: (m) => received.push(m), onState: () => {}, onMembership: () => {} },
+    );
+    ws.push({ type: "hello" });
+    ws.push({
+      type: "events_api",
+      envelope_id: "e1",
+      payload: {
+        event_id: "Ev1",
+        event: {
+          type: "message",
+          subtype: "message_changed",
+          channel: "C1",
+          channel_type: "channel",
+          ts: "5.0",
+          message: { type: "message", bot_id: "BOTHER", bot_profile: { name: "Codex" }, text: "The answer", ts: "4.0" },
+        },
+      },
+    });
+    await until(() => received.length === 1, 1000);
+    expect(received[0]).toMatchObject({
+      platformId: "4.0",
+      chat: { platformId: "C1", kind: "group" },
+      sender: { id: "BOTHER", name: "Codex", isBot: true },
+      text: "The answer",
+      edited: true,
+    });
+    await connection.close();
+  });
+
   it("also shows a line's result in the channel, from its thread (docs/spec.md 4.13)", async () => {
     const http = fakeHttp({
       "auth.test": auth,

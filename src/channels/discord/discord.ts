@@ -325,6 +325,14 @@ export function discordChannel(options: DiscordOptions = {}): Channel {
           for (const a of message.attachments ?? []) files.set(a.id, a);
           if (files.size > 5000) files.delete(files.keys().next().value as string);
           events.onMessage(inbound);
+        } else if (type === "MESSAGE_UPDATE") {
+          // A bot's streamed reply ends as an edit of its placeholder. Updates that carry no author or
+          // text (an embed being added) are not a new version of what was said.
+          const message = data as Partial<DiscordMessage>;
+          if (!message.author || typeof message.content !== "string" || message.author.id === bot.id) return;
+          const full = message as DiscordMessage;
+          const inbound = toInbound(full, bot.id, await chatOf(full));
+          if (inbound) events.onMessage({ ...inbound, edited: true });
         }
       };
 

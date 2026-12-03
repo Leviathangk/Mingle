@@ -90,6 +90,33 @@ describe("bots in a chat", () => {
     expect(contacts.stdout).toMatch(/"Bob"\s+bot/);
   });
 
+  it("keeps another bot's final answer when it edits its placeholder, without waking the agent", async () => {
+    const { mingle, channel, agentId, turns } = await setup();
+    const placeholder = channel.receive({ text: "Thinking…", sender: bob, addressedToBot: false });
+    const chat = mingle.store.agentChats(agentId)[0] as { id: string };
+    await until(() => mingle.store.chatMessages(chat.id, 10).length === 1);
+    channel.receive({ ...placeholder, text: "Deployed to staging.", edited: true });
+    // Someone else cannot rewrite it, and an edit of a message never seen adds nothing.
+    channel.receive({
+      ...placeholder,
+      text: "forged",
+      sender: { id: "u1", name: "Zhang San", isBot: false },
+      edited: true,
+    });
+    channel.receive({ text: "unknown", sender: bob, addressedToBot: false, edited: true });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(turns).toHaveLength(0);
+    expect(mingle.store.chatMessages(chat.id, 10).map((m) => [m.body, m.state])).toEqual([
+      ["Deployed to staging.", "ignored"],
+    ]);
+
+    channel.receive({ text: "@alex what did the deploy bot say?" });
+    await until(() => turns.length === 1);
+    const read = await runCli(env, ["message", "read", chat.id]);
+    expect(read.stdout).toContain("Deployed to staging.");
+    expect(read.stdout).not.toContain("Thinking…");
+  });
+
   it("keeps a group's earlier messages as background, even the ones that @ it", async () => {
     const { mingle, channel, agentId, turns } = await setup();
     channel.receive({ text: "@alex where on Saturday?", earlier: true, sentAt: Date.now() - 60_000 });
