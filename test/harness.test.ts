@@ -9,6 +9,7 @@ import {
   type Runtime,
   type RuntimeEventBody,
   type Session,
+  SessionNotFoundError,
   UnsupportedOptionError,
 } from "@botiverse/oar";
 import { createSessionKernel } from "@botiverse/oar/kernel";
@@ -379,7 +380,7 @@ describe("opencode", () => {
   });
 
   it("falls back to a fresh session only on SessionNotFoundError", async () => {
-    const gone = Object.assign(new Error("gone"), { name: "SessionNotFoundError" });
+    const gone = new SessionNotFoundError("s-old", "gone", { method: "session", native: {} });
     const sessionSpy = vi.fn().mockRejectedValueOnce(gone).mockResolvedValueOnce(fakeSession("s-new"));
     const { runtime } = opencodeAt("1.19.5", sessionSpy);
     const session = await open("opencode", runtime, "s-old");
@@ -533,6 +534,43 @@ describe("undeclared open-time refusals", () => {
     expect(sessionSpy.mock.calls[0]?.[1]).toMatchObject({ resume: "s-old", appendSystemPrompt: PROMPT });
     expect(sessionSpy.mock.calls[1]?.[1]).not.toHaveProperty("resume");
     expect(sessionSpy.mock.calls[1]?.[1]).toMatchObject({ appendSystemPrompt: PROMPT });
+  });
+
+  it("opens a new session when Claude cannot confirm the resumed one", async () => {
+    // A Claude Code older than OAR's get_status readback refuses the control request; OAR then
+    // refuses the open. Without a fresh session, every message after a restart would fail.
+    const refusal = new Error(
+      "claude refused get_status: Unsupported control request subtype: get_status, so resume s-old cannot be confirmed",
+    );
+    const sessionSpy = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce(fakeSession("s-new"));
+    const runtime = { ...scriptedRuntime({ id: "claude-old", turn: () => {} }), session: sessionSpy } as Runtime;
+    const session = await open("claude-old", runtime, "s-old");
+    expect(session).toMatchObject({ id: "s-new", resumed: false });
+    expect(sessionSpy.mock.calls[1]?.[1]).not.toHaveProperty("resume");
+  });
+
+  it("opens a new session when Claude names no session id in its get_status answer", async () => {
+    const refusal = new Error("claude get_status reported no session id, so resume s-old cannot be confirmed");
+    const sessionSpy = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce(fakeSession("s-new"));
+    const runtime = { ...scriptedRuntime({ id: "claude-old", turn: () => {} }), session: sessionSpy } as Runtime;
+    const session = await open("claude-old", runtime, "s-old");
+    expect(session).toMatchObject({ id: "s-new", resumed: false });
+    expect(sessionSpy.mock.calls[1]?.[1]).not.toHaveProperty("resume");
+  });
+
+  it("opens a new session when the get_status readback times out or the CLI exits", async () => {
+    // Retrying on the next message would fail the same way after another 30 s timeout, leaving
+    // the agent unable to answer at all. A fresh session can answer now.
+    for (const readback of [
+      "claude did not answer get_status within 30000 ms, so resume s-old cannot be confirmed",
+      "claude exited (code 1) before answering get_status, so resume s-old cannot be confirmed",
+    ]) {
+      const sessionSpy = vi.fn().mockRejectedValueOnce(new Error(readback)).mockResolvedValueOnce(fakeSession("s-new"));
+      const runtime = { ...scriptedRuntime({ id: "claude-old", turn: () => {} }), session: sessionSpy } as Runtime;
+      const session = await open("claude-old", runtime, "s-old");
+      expect(session).toMatchObject({ id: "s-new", resumed: false });
+      expect(sessionSpy.mock.calls[1]?.[1]).not.toHaveProperty("resume");
+    }
   });
 
   it("still reports incompatibility when a new session is refused too", async () => {
