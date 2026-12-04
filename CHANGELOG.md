@@ -3,6 +3,10 @@
 Each version's section is its release notes, and what the update window shows.
 Releases are cut as described in [docs/releasing.md](docs/releasing.md).
 
+## 0.4.18
+
+- In **New Agent → Choose its brain**, the run location is now an explicit **This computer / Remote SSH** selector with an inline host picker, making it immediately clear that agents can run on a remote SSH host.
+
 ## 0.4.17
 
 - Fixed group messages from other bots on Telegram, Discord and Slack staying stuck on their initial "Thinking…" placeholder after they edit it into their final answer. Mingle now updates the stored message with the edited reply so both your agents and the console see what the other bot actually said.
