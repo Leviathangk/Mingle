@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, api, type SshHost } from "./api.ts";
-import { errorText, type MessageKey, useI18n } from "./i18n.ts";
+import { errorText, useI18n } from "./i18n.ts";
 import { RemoteInstall } from "./RemoteInstall.tsx";
-import { Button, Field, Input, MoreMenu, Select, Spinner } from "./ui.tsx";
+import { Button, Field, Input, Select, Spinner } from "./ui.tsx";
 
 /**
  * Where a new agent will run, and whether an SSH host is being set up there:
@@ -34,22 +34,43 @@ export function useSshHosts() {
   return { hosts, remember };
 }
 
+function LocalIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="2.25" y="3.25" width="11.5" height="8" rx="1.25" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M1 13h14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function RemoteSshIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="2" y="2.5" width="12" height="11" rx="1.75" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M5 6.5L7.25 8.5L5 10.5M8.75 10.5H11.25"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /**
- * A sentence with the run location as a word in it: "The harness on [this computer ▾] that…".
- * Running elsewhere is rare, so it stays a word in the hint until someone opens it.
+ * Explicit run-location selector for Step 3 of New Agent: a Local / Remote SSH segmented toggle
+ * so SSH support is immediately discoverable, plus a host picker when Remote SSH is active.
  */
-export function LocationSentence({
-  sentence,
+export function RunLocationPicker({
   place,
   hosts,
   disabled,
   onChange,
 }: {
-  /** A message with a {location} placeholder. */
-  sentence: MessageKey;
   place: Place;
   hosts: SshHost[];
-  /** While a host is being set up the word is plain text: leaving would orphan the setup. */
+  /** While a host is being set up or the agent is being created, switching is disabled. */
   disabled: boolean;
   onChange: (place: Place) => void;
 }) {
@@ -58,36 +79,69 @@ export function LocationSentence({
     hosts.some((other) => other !== host && other.host === host.host) ? `${host.host} · ${host.home}` : host.host;
   const selected = hosts.find((host) => host.id === place.host);
   const adding = place.host === null && place.setup;
-  const word = adding ? t("ssh.newHost") : selected ? label(selected) : t("ssh.localInline");
-  // The translator spaces the word against Chinese text; split around it to make it a control.
-  const text = t(sentence, { location: word });
-  const at = text.indexOf(word);
+  const isRemote = Boolean(place.host) || place.setup;
+
+  const chooseLocal = () => {
+    if (!disabled && isRemote) onChange({ host: null, setup: false });
+  };
+  const chooseRemote = () => {
+    if (disabled || isRemote) return;
+    const first = hosts[0];
+    onChange(first ? { host: first.id, setup: false } : { host: null, setup: true });
+  };
+
   return (
-    <>
-      {text.slice(0, at)}
-      {disabled ? (
-        <span className="text-ink2">{word}</span>
-      ) : (
-        <MoreMenu
-          label={t("ssh.location")}
-          trigger={<span className="wrap-anywhere">{word}</span>}
-          items={[
-            {
-              label: t("ssh.local"),
-              checked: place.host === null && !adding,
-              onSelect: () => onChange({ host: null, setup: false }),
-            },
-            ...hosts.map((host) => ({
-              label: label(host),
-              checked: place.host === host.id,
-              onSelect: () => onChange({ host: host.id, setup: false }),
-            })),
-            { label: t("ssh.add"), checked: adding, onSelect: () => onChange({ host: null, setup: true }) },
-          ]}
-        />
-      )}
-      {text.slice(at + word.length)}
-    </>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-small font-medium text-ink2">{t("ssh.location")}</span>
+        <div role="radiogroup" aria-label={t("ssh.location")} className="inline-flex rounded-control bg-bg3 p-0.5">
+          {/* biome-ignore lint/a11y/useSemanticElements: styled segmented radio matching ui.tsx Segmented */}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!isRemote}
+            disabled={disabled}
+            onClick={chooseLocal}
+            className="inline-flex h-7 items-center gap-1.5 rounded-small px-3 text-small text-ink2 transition-colors duration-[120ms] aria-checked:bg-card aria-checked:font-medium aria-checked:text-ink aria-checked:shadow-card disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <LocalIcon />
+            <span>{t("ssh.local")}</span>
+          </button>
+          {/* biome-ignore lint/a11y/useSemanticElements: styled segmented radio matching ui.tsx Segmented */}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={isRemote}
+            disabled={disabled}
+            onClick={chooseRemote}
+            className="inline-flex h-7 items-center gap-1.5 rounded-small px-3 text-small text-ink2 transition-colors duration-[120ms] aria-checked:bg-card aria-checked:font-medium aria-checked:text-ink aria-checked:shadow-card disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <RemoteSshIcon />
+            <span>{t("ssh.remote")}</span>
+          </button>
+        </div>
+      </div>
+      {isRemote && hosts.length > 0 && !adding ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            aria-label={t("ssh.target")}
+            className="min-w-0 flex-1"
+            disabled={disabled}
+            value={selected?.id ?? hosts[0]?.id ?? ""}
+            onChange={(e) => onChange({ host: e.target.value, setup: false })}
+          >
+            {hosts.map((host) => (
+              <option key={host.id} value={host.id}>
+                {label(host)}
+              </option>
+            ))}
+          </Select>
+          <Button small disabled={disabled} onClick={() => onChange({ host: null, setup: true })}>
+            {t("ssh.add")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
