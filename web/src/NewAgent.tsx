@@ -4,7 +4,7 @@ import { type AgentView, api, type BrainStatus, type ModelList, type SshHost } f
 import { BrainList, SignInBrain, useSignIn } from "./Brains.tsx";
 import { useCached } from "./cache.ts";
 import { errorText, type Locale, type MessageKey, useI18n } from "./i18n.ts";
-import { LocationSentence, type Place, SshSetup, useSshHosts } from "./SshLocation.tsx";
+import { type Place, RunLocationPicker, SshSetup, useSshHosts } from "./SshLocation.tsx";
 import {
   ApiKeyHint,
   Button,
@@ -256,21 +256,8 @@ export function NewAgent({
             ))}
           </div>
         </Step>
-        <Step
-          n={3}
-          state={named ? "now" : "todo"}
-          open
-          title={t("new.step3")}
-          hint={
-            <LocationSentence
-              sentence="new.step3Hint"
-              place={place}
-              hosts={hosts}
-              disabled={busy || settingUp}
-              onChange={moveTo}
-            />
-          }
-        >
+        <Step n={3} state={named ? "now" : "todo"} open title={t("new.step3")} hint={t("new.step3Hint")}>
+          <RunLocationPicker place={place} hosts={hosts} disabled={busy || settingUp} onChange={moveTo} />
           {place.setup ? (
             <SshSetup
               key={remoteHost?.id ?? "new"}
@@ -278,7 +265,13 @@ export function NewAgent({
               disabled={busy}
               onBusy={setSettingUp}
               onReady={ready}
-              onCancel={remoteHost ? () => setPlace({ host: remoteHost.id, setup: false }) : undefined}
+              onCancel={() =>
+                remoteHost
+                  ? setPlace({ host: remoteHost.id, setup: false })
+                  : hosts[0]
+                    ? moveTo({ host: hosts[0].id, setup: false })
+                    : moveTo({ host: null, setup: false })
+              }
             />
           ) : (
             <>
