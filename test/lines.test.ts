@@ -819,4 +819,55 @@ describe("lines", () => {
     expect(line).toContain("task done t9");
     expect(line).toContain("You are still Alex");
   });
+
+  it("shows processing/done reactions and live replies for follow-ups handed to a line", async () => {
+    let releaseFollowUp: () => void = () => {};
+    const followUpGate = new Promise<void>((r) => {
+      releaseFollowUp = r;
+    });
+    let task = "";
+    current = await rig(
+      async (t) => {
+        if (isLine(t)) {
+          if (t.input.includes("[task=")) {
+            task = taskOf(t.input);
+            await runCli(env(t), ["message", "reply", fromOf(t.input)], "Need credentials.");
+          } else {
+            const id = messageIds(t.input)[0] as string;
+            await followUpGate;
+            await runCli(env(t), ["message", "reply", id], "Pushed image v0.2.0.");
+          }
+          return;
+        }
+        for (const id of messageIds(t.input)) {
+          await runCli(env(t), ["task", "run", "Push image", "--from", id], "Build and push.");
+          await runCli(env(t), ["message", "reply", id], "Started.");
+        }
+      },
+      { live: true },
+    );
+    const { mingle, channel } = current;
+
+    channel.receive({ text: "@Alex Push image" });
+    const askId = await until(
+      () =>
+        task &&
+        (channel.sent.find((m) => m.text === "Need credentials.")?.platformId ??
+          channel.lives.find((l) => l.final === "Need credentials.")?.platformId),
+    );
+    await until(() => mingle.store.taskById(task)?.lineState === "idle");
+
+    const follow = channel.receive({ text: "@Alex use this token", replyTo: askId });
+    await until(() => channel.reactions.includes(`${follow.platformId}:processing`));
+    const live = await until(() => channel.lives.find((l) => l.replyTo === follow.platformId));
+    expect(live.updates[0]).toBe("**Thinking…**");
+
+    releaseFollowUp();
+    await until(() => live.final === "Pushed image v0.2.0.");
+    await until(() => channel.reactions.includes(`${follow.platformId}:done`));
+    expect(channel.reactions.filter((r) => r.startsWith(`${follow.platformId}:`))).toEqual([
+      `${follow.platformId}:processing`,
+      `${follow.platformId}:done`,
+    ]);
+  });
 });

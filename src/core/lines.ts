@@ -47,6 +47,10 @@ export interface LineDeps {
    */
   readonly thread?: (task: Task) => string;
   readonly paused: (agentId: string) => boolean;
+  /** Progress inside a line's turn, for live replies opened on its follow-up messages. */
+  readonly onActivity?: (taskId: string, kind: "thinking" | "tool", detail?: string) => void;
+  /** A line finished, failed, or was stopped: settle any live replies still open for it. */
+  readonly onSettled?: (taskId: string, outcome: "unanswered" | "failed" | "stopped") => void;
   readonly log?: (line: string) => void;
   /**
    * How long a line whose background work ended waits for the turn the harness begins on its own
@@ -169,6 +173,7 @@ export class Lines {
     const line = this.lines.get(taskId);
     this.lines.delete(taskId);
     this.deps.store.updateLine(taskId, { lineState: "ended" });
+    this.deps.onSettled?.(taskId, "stopped");
     if (line) await this.letGo(line, true);
     const task = this.deps.store.taskById(taskId);
     if (task) this.schedule(task.agentId);
@@ -335,7 +340,10 @@ export class Lines {
         line.turning = true;
         this.unwatch(line);
       },
-      onActivity: () => {},
+      onActivity: (kind: "thinking" | "tool", detail?: string) => {
+        if (gen !== line.generation) return;
+        this.deps.onActivity?.(task.id, kind, detail);
+      },
       onTurnEnded: (outcome: TurnEnd) => {
         if (gen !== line.generation) return;
         line.turning = false;
@@ -390,6 +398,7 @@ export class Lines {
     // It closed its own task in this turn: nothing more to do, ever.
     if (task.lineState === "ended") {
       this.lines.delete(line.taskId);
+      this.deps.onSettled?.(line.taskId, "unanswered");
       await this.letGo(line, false);
       this.schedule(line.agentId);
       return;
@@ -435,6 +444,7 @@ export class Lines {
 
   /** Nothing more to do for now: the session closes until the next follow-up. */
   private async rest(line: Line): Promise<void> {
+    this.deps.onSettled?.(line.taskId, "unanswered");
     const gen = await this.letGo(line, false);
     if (line.generation === gen && this.deps.store.taskById(line.taskId)?.lineState === "running") {
       this.deps.store.updateLine(line.taskId, { lineState: "idle" });
@@ -475,6 +485,7 @@ export class Lines {
   private failed(line: Line, task: Task, why: string): void {
     this.deps.log?.(`line ${task.id}: ${why}`);
     this.deps.store.updateLine(task.id, { lineState: "error", lineError: why.slice(0, 300) });
+    this.deps.onSettled?.(task.id, "failed");
     this.deps.note(
       task.agentId,
       `[mingle] The work on task ${task.id} ("${task.title}") stopped with an error: ${why.slice(0, 300)}. Tell the person who asked, or start it again with task run.`,

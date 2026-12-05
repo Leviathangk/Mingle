@@ -427,6 +427,10 @@ export class Mingle {
       source: (task) => this.lineSource(task),
       thread: (task) => this.lineThread(task),
       paused: (id) => this.paused.has(id) || this.deleting.has(id),
+      onActivity: (taskId, kind, detail) => this.replies.activity(lineScope(taskId), kind, detail),
+      onSettled: (taskId, outcome) => {
+        for (const id of this.replies.openForScope(lineScope(taskId))) this.replies.settle(id, outcome);
+      },
       log: (line) => this.log(line),
     });
     // A new install or sign-in can change which harnesses are usable and which models they offer.
@@ -2113,6 +2117,18 @@ export class Mingle {
     // A follow-up about work a line is doing goes straight to that line (docs/spec.md 4.13).
     const line = this.lineFor(connection.agentId, chat, quoted);
     if (line) {
+      if (live) {
+        this.replies.open({
+          messageId: message.id,
+          agentId: connection.agentId,
+          scope: lineScope(line.id),
+          platform: connection.platform,
+          chat: inbound.chat,
+          platformMessageId: inbound.platformId,
+          senderId: inbound.sender.id,
+          connection: live,
+        });
+      }
       this.handToLine(line, message.id);
       return;
     }
@@ -3236,6 +3252,11 @@ function imageType(bytes: Uint8Array): "png" | "jpg" | "webp" | undefined {
 function firstLine(text: string): string {
   const line = text.trim().split("\n", 1)[0]?.trim() ?? "";
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
+
+/** LiveReplies scope key for a task's line, kept separate from the main session and other lines. */
+function lineScope(taskId: string): string {
+  return `line:${taskId}`;
 }
 
 /** A reminder or task in an owner note: one line, short enough to recognise. */
