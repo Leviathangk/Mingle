@@ -18,6 +18,7 @@ import {
   RuntimeFailureError,
   runtimeBrandIcon,
   type Session,
+  SessionNotFoundError,
   UnsupportedOptionError,
   userShellEnvironment,
 } from "@botiverse/oar";
@@ -367,7 +368,22 @@ function incompatible(error: unknown): unknown {
 
 /** The saved session is gone, or the harness will not resume it as asked: a new one takes its place. */
 function replaceable(error: unknown): boolean {
-  return error instanceof UnsupportedOptionError || (error as Error).name === "SessionNotFoundError";
+  return error instanceof UnsupportedOptionError || error instanceof SessionNotFoundError || unconfirmedResume(error);
+}
+
+/**
+ * OAR's Claude adapter (0.136.0) opens a resumed session, then asks the CLI to confirm that it
+ * runs the saved id (`get_status`). When that answer cannot be confirmed — the CLI refuses the
+ * control request (too old), names no id, times out, or exits — the saved conversation cannot be
+ * resumed. Retrying would fail the same way on every message, after another 30 s timeout first,
+ * so a fresh session answers now and the built context stands in for the conversation
+ * (docs/spec.md 4.1).
+ *
+ * OAR throws these as plain `Error`s with no code, so its message is the only signal.
+ */
+function unconfirmedResume(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return message.includes("so resume ") && message.includes("cannot be confirmed");
 }
 
 const CURSOR_SDK = "@cursor/sdk";
