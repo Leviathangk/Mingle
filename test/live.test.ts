@@ -723,4 +723,73 @@ describe("live replies the platform stops taking", () => {
       vi.useRealTimers();
     }
   });
+
+  it("isolates activity and openForScope by scope while keeping openFor agent-wide", async () => {
+    vi.useFakeTimers();
+    try {
+      const mainUpdates: string[] = [];
+      const lineUpdates: string[] = [];
+      const makeConn = (target: string[]) =>
+        ({
+          send: async () => ({ kind: "sent", platformId: "p" }),
+          react: async () => {},
+          startLive: async () => ({
+            update: async (md: string) => {
+              target.push(md);
+            },
+            finish: async () => ({ kind: "sent", platformId: "p" }),
+          }),
+          setTyping: async () => {},
+          download: async () => {},
+          capabilities: () => ({
+            quoteReply: true,
+            reactions: true,
+            typingIndicator: false,
+            fileUpload: true,
+            fileDownload: true,
+            listMembers: true,
+            mentions: true,
+            threads: true,
+            maxTextLength: 4000,
+          }),
+          close: async () => {},
+        }) as unknown as ChannelConnection;
+
+      let now = 5_000;
+      const replies = new LiveReplies(
+        () => {},
+        () => now,
+      );
+      replies.open({
+        messageId: "m-main",
+        agentId: "a1",
+        platform: "feishu",
+        chat: { platformId: "oc_1", kind: "group" },
+        platformMessageId: "pm1",
+        senderId: "u1",
+        connection: makeConn(mainUpdates),
+      });
+      replies.open({
+        messageId: "m-line",
+        agentId: "a1",
+        scope: "line:t1",
+        platform: "feishu",
+        chat: { platformId: "oc_1:pm0", kind: "thread" },
+        platformMessageId: "pm2",
+        senderId: "u1",
+        connection: makeConn(lineUpdates),
+      });
+
+      expect(replies.openFor("a1").sort()).toEqual(["m-line", "m-main"]);
+      expect(replies.openForScope("line:t1")).toEqual(["m-line"]);
+
+      now = 10_000;
+      replies.activity("line:t1", "tool", "Bash");
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(lineUpdates.at(-1)).toContain("运行命令");
+      expect(mainUpdates.some((u) => u.includes("运行命令"))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

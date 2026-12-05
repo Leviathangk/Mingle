@@ -251,6 +251,8 @@ export function stepKind(tool: string): StepKind {
 
 interface Entry {
   readonly agentId: string;
+  /** Matches activity() calls: the agentId for the main session, or a line-specific key. */
+  readonly scope: string;
   readonly chat: ChatRef;
   readonly platformMessageId: string;
   readonly connection: ChannelConnection;
@@ -285,6 +287,7 @@ export class LiveReplies {
   open(input: {
     messageId: string;
     agentId: string;
+    scope?: string;
     platform: Platform;
     chat: ChatRef;
     platformMessageId: string;
@@ -296,6 +299,7 @@ export class LiveReplies {
     const lang = langFor(input.platform);
     const entry: Entry = {
       agentId: input.agentId,
+      scope: input.scope ?? input.agentId,
       chat,
       platformMessageId: input.platformMessageId,
       connection,
@@ -328,10 +332,10 @@ export class LiveReplies {
     this.entries.set(input.messageId, entry);
   }
 
-  /** Progress from the agent's harness. Applies to every open reply of that agent. */
-  activity(agentId: string, kind: "thinking" | "tool", tool?: string): void {
+  /** Progress from a harness session. Applies to every open reply in that session's scope. */
+  activity(scope: string, kind: "thinking" | "tool", tool?: string): void {
     for (const entry of this.entries.values()) {
-      if (entry.agentId !== agentId || entry.closed) continue;
+      if (entry.scope !== scope || entry.closed) continue;
       if (kind === "tool") {
         entry.working = true;
         const step = stepKind(tool ?? "");
@@ -419,6 +423,11 @@ export class LiveReplies {
   /** Open replies of an agent, e.g. to settle them all when its turn fails. */
   openFor(agentId: string): string[] {
     return [...this.entries].filter(([, e]) => e.agentId === agentId && !e.closed).map(([id]) => id);
+  }
+
+  /** Open replies of one session scope (e.g. a single line), leaving other lines untouched. */
+  openForScope(scope: string): string[] {
+    return [...this.entries].filter(([, e]) => e.scope === scope && !e.closed).map(([id]) => id);
   }
 
   dispose(): void {
