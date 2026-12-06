@@ -237,7 +237,13 @@ function Shell() {
   if (agents !== null) {
     if (view.kind === "settings")
       page = (
-        <SettingsPage version={version} usedHarnesses={localHarnesses} {...(view.focus ? { focus: view.focus } : {})} />
+        <SettingsPage
+          version={version}
+          agents={agents}
+          usedHarnesses={localHarnesses}
+          onChanged={refresh}
+          {...(view.focus ? { focus: view.focus } : {})}
+        />
       );
     else if (view.kind === "new")
       page = (
@@ -256,6 +262,7 @@ function Shell() {
         <AgentPage
           key={current.id}
           agent={current}
+          version={version}
           requestedTab={requestedTab}
           onNavigate={navigate}
           onChanged={refresh}

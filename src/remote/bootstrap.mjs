@@ -88,6 +88,24 @@ async function healthy() {
     return false;
   }
 }
+const expectedEntry = join(root, "dist/cli/main.js");
+const serviceLock = join(home, "ssh-service.json");
+// If an older runtime's supervisor is running, stop it cleanly so the new runtime takes over.
+if (existsSync(serviceLock)) {
+  try {
+    const running = JSON.parse(readFileSync(serviceLock, "utf8"));
+    if (typeof running.pid === "number" && running.entry && running.entry !== expectedEntry) {
+      try {
+        process.kill(running.pid, "SIGTERM");
+      } catch {
+        // Already exited.
+      }
+      for (let i = 0; i < 40 && existsSync(serviceLock); i++) await delay(250);
+    }
+  } catch {
+    // Ignore unreadable lock file; healthy() decides whether to start fresh.
+  }
+}
 if (!(await healthy())) {
   const log = openSync(join(home, "ssh-service.log"), "a", 0o600);
   const child = spawn(process.execPath, [join(root, "dist/remote/service.js"), home], {

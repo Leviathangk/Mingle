@@ -103,6 +103,7 @@ export class Remotes {
   private readonly installations = new Map<string, { view: RemoteInstallJob; abort: AbortController }>();
   private readonly polling = new Map<string, Promise<Record<string, unknown>[]>>();
   private readonly reachable = new Map<string, boolean>();
+  private readonly versions = new Map<string, string>();
   private readonly revisions = new Map<string, number>();
   private closed = false;
   private readonly transport: RemoteTransport;
@@ -114,8 +115,12 @@ export class Remotes {
       ? (JSON.parse(readFileSync(this.file, "utf8")) as Registry)
       : { hosts: [], agents: {} };
   }
-  list(): (RemoteHost & { reachable: boolean | null })[] {
-    return this.registry.hosts.map((host) => ({ ...host, reachable: this.reachable.get(host.id) ?? null }));
+  list(): (RemoteHost & { reachable: boolean | null; version: string | null })[] {
+    return this.registry.hosts.map((host) => ({
+      ...host,
+      reachable: this.reachable.get(host.id) ?? null,
+      version: this.versions.get(host.id) ?? null,
+    }));
   }
   host(id: string): RemoteHost {
     const host = this.registry.hosts.find((item) => item.id === id);
@@ -190,6 +195,7 @@ export class Remotes {
     const existing = this.registry.hosts.find((item) => item.host === target && item.home === ready.home);
     const host: RemoteHost = { id: existing?.id ?? `ssh_${randomBytes(6).toString("hex")}`, host: target, ...ready };
     this.revisions.set(host.id, (this.revisions.get(host.id) ?? 0) + 1);
+    this.versions.delete(host.id);
     this.controls.get(host.id)?.close();
     this.controls.delete(host.id);
     if (existing) Object.assign(existing, host);
@@ -310,7 +316,9 @@ export class Remotes {
       // A read started before a mutation must not hide a newly created agent or resurrect a deleted one.
       if (revision !== this.revisions.get(host.id)) return this.poll(host);
       if (result.status !== 200) throw new Error("remote status unavailable");
-      const agents = (result.body as { agents: Record<string, unknown>[] }).agents;
+      const status = result.body as { version?: unknown; agents: Record<string, unknown>[] };
+      if (typeof status.version === "string" && status.version) this.versions.set(host.id, status.version);
+      const agents = status.agents;
       if (JSON.stringify(agents) !== JSON.stringify(this.registry.agents[host.id])) {
         this.registry.agents[host.id] = agents;
         this.save();

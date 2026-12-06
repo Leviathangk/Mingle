@@ -164,6 +164,7 @@ export interface SshHost {
   host: string;
   home: string;
   reachable: boolean | null;
+  version?: string | null;
 }
 
 export interface SshInstallJob {

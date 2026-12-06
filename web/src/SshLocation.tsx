@@ -18,6 +18,8 @@ export interface Place {
 /** The SSH hosts prepared so far. A failed read leaves the list empty: this computer still works. */
 export function useSshHosts() {
   const [hosts, setHosts] = useState<SshHost[]>([]);
+  const [tick, setTick] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tick explicitly reloads the host list.
   useEffect(() => {
     let alive = true;
     void api
@@ -29,9 +31,10 @@ export function useSshHosts() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [tick]);
   const remember = (ready: SshHost) => setHosts((items) => [...items.filter((item) => item.id !== ready.id), ready]);
-  return { hosts, remember };
+  const reload = () => setTick((n) => n + 1);
+  return { hosts, remember, reload };
 }
 
 function LocalIcon() {
