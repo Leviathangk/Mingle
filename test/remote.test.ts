@@ -357,4 +357,34 @@ describe("remote management", () => {
     },
     60_000,
   );
+
+  it("tracks each remote host's reported version from status polls and clears it on redeploy", async () => {
+    const localHome = mkdtempSync(join(tmpdir(), "mingle-remote-ver-"));
+    let remoteVersion = "0.4.18";
+    const remotes = new Remotes(localHome, {
+      install: async () => {},
+      prepare: async (_host, home) => ({ home, runtime: "/cache/runtime" }),
+      connect: () => ({
+        request: async (req) =>
+          req.path === "/v1/admin/status"
+            ? { status: 200, body: { version: remoteVersion, agents: [] } }
+            : { status: 404, body: {} },
+        close: () => {},
+      }),
+    });
+    try {
+      const host = await remotes.add({ host: "dev-box", home: "/srv/mingle" });
+      expect(remotes.list()).toEqual([expect.objectContaining({ id: host.id, version: null })]);
+      await remotes.agents();
+      expect(remotes.list()).toEqual([expect.objectContaining({ id: host.id, reachable: true, version: "0.4.18" })]);
+      remoteVersion = "0.4.19";
+      await remotes.add({ host: "dev-box", home: "/srv/mingle" });
+      expect(remotes.list()).toEqual([expect.objectContaining({ id: host.id, version: null })]);
+      await remotes.agents();
+      expect(remotes.list()).toEqual([expect.objectContaining({ id: host.id, version: "0.4.19" })]);
+    } finally {
+      remotes.close();
+      rmSync(localHome, { recursive: true, force: true });
+    }
+  });
 });

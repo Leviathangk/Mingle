@@ -1,9 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, type BrainStatus, type ProxyMode, type ProxyView } from "./api.ts";
+import { type AgentView, api, type BrainStatus, type ProxyMode, type ProxyView, type SshHost } from "./api.ts";
 import { BrainList } from "./Brains.tsx";
 import { remember, useCached } from "./cache.ts";
 import { errorText, type LocalePreference, type MessageKey, useI18n } from "./i18n.ts";
 import { type OnlineState, online, useOnline } from "./online.ts";
+import { useSshHosts } from "./SshLocation.tsx";
 import { applyTheme, savedTheme, type Theme } from "./theme.ts";
 import {
   AlertIcon,
@@ -22,12 +23,16 @@ import { type UpdateState, updates, useUpdates } from "./updates.ts";
 
 export function SettingsPage({
   version,
+  agents = [],
   focus,
   usedHarnesses,
+  onChanged,
 }: {
   version: string;
+  agents?: readonly AgentView[];
   focus?: "network";
   usedHarnesses?: ReadonlySet<string>;
+  onChanged?: () => Promise<void> | void;
 }) {
   const { t, localePreference, setLocale } = useI18n();
   const [theme, setTheme] = useState<Theme>(savedTheme);
@@ -95,6 +100,7 @@ export function SettingsPage({
               </GroupRow>
             </Group>
           </Section>
+          <RemoteHostsSection version={version} agents={agents} onChanged={onChanged} />
         </div>
       </div>
     </>
@@ -449,6 +455,125 @@ function NetworkProxy({ focus }: { focus: boolean }) {
         {applied ? <p className="rise px-1 text-small text-ink2">{t("proxy.applied")}</p> : null}
       </Section>
     </div>
+  );
+}
+
+/** Configured remote SSH hosts and their Mingle versions, with one-click update/redeploy. */
+function RemoteHostsSection({
+  version,
+  agents,
+  onChanged,
+}: {
+  version: string;
+  agents: readonly AgentView[];
+  onChanged?: () => Promise<void> | void;
+}) {
+  const { t } = useI18n();
+  const { hosts, reload } = useSshHosts();
+  const [updating, setUpdating] = useState<ReadonlySet<string>>(() => new Set());
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  if (hosts.length === 0) return null;
+
+  const isOutdated = (host: SshHost) => Boolean(version && host.version && host.version !== version);
+  const outdated = hosts.filter((h) => isOutdated(h) && !updating.has(h.id));
+
+  async function updateHost(host: SshHost) {
+    if (updating.has(host.id)) return;
+    setUpdating((prev) => new Set(prev).add(host.id));
+    setErrors((prev) => {
+      const { [host.id]: _, ...rest } = prev;
+      return rest;
+    });
+    try {
+      await api.addSshHost(host.host, host.home);
+      await onChanged?.();
+      reload();
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, [host.id]: errorText(t, e) }));
+    } finally {
+      setUpdating((prev) => {
+        const next = new Set(prev);
+        next.delete(host.id);
+        return next;
+      });
+    }
+  }
+
+  async function updateAll() {
+    for (const host of outdated) await updateHost(host);
+  }
+
+  return (
+    <Section
+      title={t("ssh.hostsTitle")}
+      action={
+        outdated.length > 1 ? (
+          <button
+            type="button"
+            onClick={() => void updateAll()}
+            className="text-small font-medium text-accent hover:underline"
+          >
+            {t("ssh.updateAll", { count: String(outdated.length) })}
+          </button>
+        ) : undefined
+      }
+    >
+      <Group>
+        {hosts.map((host) => {
+          const busy = updating.has(host.id);
+          const err = errors[host.id];
+          const behind = isOutdated(host);
+          const upToDate = Boolean(version && host.version && host.version === version);
+          const names = agents.filter((a) => a.remote?.id === host.id).map((a) => a.name);
+          const subtitle = names.length ? `${names.join("、")} · ${host.home}` : host.home;
+          return (
+            <div key={host.id} className="flex flex-col">
+              <GroupRow className="flex-wrap">
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="selectable font-mono text-small font-medium">{host.host}</span>
+                    {host.version ? <span className="text-caption text-ink2">{`v${host.version}`}</span> : null}
+                    {upToDate && !busy && !err ? (
+                      <span className="inline-flex items-center gap-1 text-caption text-green">
+                        <span className="size-1.5 rounded-full bg-green" />
+                        {t("ssh.upToDate")}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="truncate text-caption text-ink3" title={subtitle}>
+                    {subtitle}
+                  </span>
+                </span>
+                {busy ? (
+                  <span className="inline-flex items-center gap-1.5 text-small text-ink2">
+                    <Spinner size={12} />
+                    {t("ssh.updating")}
+                  </span>
+                ) : err ? (
+                  <Button small variant="primary" onClick={() => void updateHost(host)}>
+                    {t("ssh.retry")}
+                  </Button>
+                ) : behind && version ? (
+                  <Button small variant="primary" onClick={() => void updateHost(host)}>
+                    {t("ssh.updateTo", { version })}
+                  </Button>
+                ) : (
+                  <Button small onClick={() => void updateHost(host)}>
+                    {t("ssh.redeploy")}
+                  </Button>
+                )}
+              </GroupRow>
+              {err ? (
+                <div role="alert" className="border-t border-line bg-bg2 px-4 py-2 text-caption text-red">
+                  {err}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </Group>
+    </Section>
   );
 }
 

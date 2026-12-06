@@ -59,6 +59,7 @@ import {
   Segmented,
   Select,
   Shortcut,
+  Spinner,
   StatusDot,
   Step,
   Steps,
@@ -76,11 +77,13 @@ const TABS: readonly Tab[] = ["activity", "chat", "settings"];
 
 export const AgentPage = memo(function AgentPage({
   agent,
+  version,
   requestedTab,
   onNavigate,
   onChanged,
 }: {
   agent: AgentView;
+  version: string;
   /** A link or a notification opened a tab: each new request switches to it, once. */
   requestedTab?: { tab: Tab } | undefined;
   onNavigate: Navigate;
@@ -469,7 +472,7 @@ export const AgentPage = memo(function AgentPage({
                 <>
                   <Profile agent={agent} onSaved={onChanged} />
                   <RoleEditor agent={agent} onSaved={onChanged} />
-                  <Brain agent={agent} onSaved={onChanged} />
+                  <Brain agent={agent} version={version} onSaved={onChanged} />
                   <section
                     ref={connectionsRef}
                     aria-label={t("agent.chatApps")}
@@ -1509,8 +1512,115 @@ function Unreachable({ id, onReady }: { id: string; onReady: () => Promise<void>
   );
 }
 
+/** Remote SSH location row with version badge and one-click remote Mingle update/redeploy. */
+function RemoteLocationRow({
+  remote,
+  localVersion,
+  onUpdated,
+}: {
+  remote: NonNullable<AgentView["remote"]>;
+  localVersion: string;
+  onUpdated: () => Promise<void> | void;
+}) {
+  const { t } = useI18n();
+  const { hosts, reload } = useSshHosts();
+  const host = hosts.find((item) => item.id === remote.id);
+  const [updating, setUpdating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remoteVersion = host?.version ?? null;
+  const outdated = Boolean(localVersion && remoteVersion && remoteVersion !== localVersion);
+  const upToDate = Boolean(localVersion && remoteVersion && remoteVersion === localVersion);
+
+  async function updateRemote() {
+    if (!host || updating) return;
+    setUpdating(true);
+    setError(null);
+    try {
+      await api.addSshHost(host.host, host.home);
+      await onUpdated();
+      reload();
+    } catch (e) {
+      setError(errorText(t, e));
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col">
+      <GroupRow className="flex-wrap">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2">
+            <span>{t("ssh.location")}</span>
+            <span className="selectable font-mono text-small text-ink2">{remote.host}</span>
+            {updating ? (
+              <span className="inline-flex items-center gap-1.5 text-caption text-ink2">
+                <Spinner size={12} />
+                {localVersion ? t("ssh.updatingSync", { version: localVersion }) : t("ssh.updating")}
+              </span>
+            ) : error ? (
+              <span className="text-caption text-red">
+                {remoteVersion ? `v${remoteVersion} · ` : ""}
+                {t("ssh.updateFailed")}
+              </span>
+            ) : outdated && remoteVersion ? (
+              <span className="inline-flex items-center rounded-full border border-amber-line bg-amber-tint px-2 py-0.5 text-caption font-medium whitespace-nowrap text-amber">
+                {`v${remoteVersion} → v${localVersion}`}
+              </span>
+            ) : upToDate && remoteVersion ? (
+              <span className="inline-flex items-center gap-1.5 text-caption text-green">
+                <span className="size-1.5 rounded-full bg-green" />
+                {`v${remoteVersion} · ${t("ssh.upToDate")}`}
+              </span>
+            ) : null}
+          </span>
+          <span className="text-caption text-ink3">
+            {host?.home ? `${t("ssh.independent")} · ${host.home}` : t("ssh.independent")}
+          </span>
+        </span>
+        {host ? (
+          updating ? (
+            <Button small disabled>
+              {t("ssh.updating")}
+            </Button>
+          ) : error ? (
+            <Button small variant="primary" onClick={() => void updateRemote()}>
+              {t("ssh.updateRetry")}
+            </Button>
+          ) : outdated ? (
+            <Button small variant="primary" onClick={() => void updateRemote()}>
+              {t("ssh.update")}
+            </Button>
+          ) : (
+            <Button small onClick={() => void updateRemote()}>
+              {t("ssh.redeploy")}
+            </Button>
+          )
+        ) : null}
+      </GroupRow>
+      {updating ? (
+        <div className="border-t border-line bg-bg2 px-4 py-2 text-caption text-ink2">{t("ssh.updatingHint")}</div>
+      ) : null}
+      {error ? (
+        <div role="alert" className="border-t border-line bg-bg2 px-4 py-2 text-caption text-red">
+          {error}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** Which harness and model drive the agent. A change applies from the next message. */
-function Brain({ agent, onSaved }: { agent: AgentView; onSaved: () => void }) {
+function Brain({
+  agent,
+  version,
+  onSaved,
+}: {
+  agent: AgentView;
+  version: string;
+  onSaved: () => Promise<void> | void;
+}) {
   const { t } = useI18n();
   const { value: harnesses } = useCached<Harness[]>(
     `harnesses:${agent.remote?.id ?? "local"}`,
@@ -1543,15 +1653,7 @@ function Brain({ agent, onSaved }: { agent: AgentView; onSaved: () => void }) {
   return (
     <Section title={t("create.brain")}>
       <Group>
-        {agent.remote ? (
-          <GroupRow>
-            <span className="min-w-0 flex-1">{t("ssh.location")}</span>
-            <span className="flex min-w-0 flex-col items-end text-right">
-              <span className="selectable max-w-full wrap-anywhere text-ink2">{agent.remote.host}</span>
-              <span className="text-caption text-ink3">{t("ssh.independent")}</span>
-            </span>
-          </GroupRow>
-        ) : null}
+        {agent.remote ? <RemoteLocationRow remote={agent.remote} localVersion={version} onUpdated={onSaved} /> : null}
         <GroupRow>
           {current ? <HarnessIcon harness={current} size={24} /> : null}
           <span className="min-w-0 flex-1">{t("brain.harness")}</span>
