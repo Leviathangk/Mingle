@@ -3,6 +3,11 @@
 Each version's section is its release notes, and what the update window shows.
 Releases are cut as described in [docs/releasing.md](docs/releasing.md).
 
+## 0.4.20
+
+- Added one-click remote SSH Mingle updates in both **Agent → Settings → Brain (Run on)** and **Settings → Remote SSH hosts** (including batch **Update all**), showing each remote host's running version compared to the local app.
+- Fixed remote SSH redeployment leaving an older remote Mingle supervisor running when it was already healthy; redeploying now gracefully restarts the remote service onto the new version.
+
 ## 0.4.19
 
 - Follow-up messages in a task thread (e.g. Feishu threads) now show `OnIt` / `DONE` reactions and live thinking/tool progress cards, just like messages in the main chat.
