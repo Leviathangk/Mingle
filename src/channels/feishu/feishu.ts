@@ -637,20 +637,52 @@ export function feishuChannel(options: FeishuOptions = {}): Channel {
 
         async startLive(chat: ChatRef, options: LiveOptions): Promise<LiveReply> {
           if (!channel) throw new Error("the Feishu connection is not ready");
+          const current = channel;
           // A comment thread takes no cards: the answer goes out as a reply of its own.
           if (parseThread(chat.platformId)) throw new Error("a document comment cannot be a live reply");
-          const card = await openCard(
-            channel.rawClient,
-            options.replyTo,
-            options.initial,
-            Boolean(groupThread(chat.platformId)),
-          );
+          const inGroupThread = groupThread(chat.platformId);
+          const card = await openCard(current.rawClient, options.replyTo, options.initial, Boolean(inGroupThread));
+          const deleteCard = async () => {
+            if (!card.messageId) {
+              await card.close();
+              return;
+            }
+            try {
+              ok(await current.rawClient.im.v1.message.delete({ path: { message_id: card.messageId } }));
+            } catch {
+              await card.close();
+            }
+          };
           const mention = options.mention ? `<at id=${options.mention}></at> ` : "";
           return {
             update: async (markdown) => {
               await card.push(markdown).catch(() => {});
             },
+            ...(chat.kind !== "dm" ? { cancel: deleteCard } : {}),
             finish: async (markdown, mentions) => {
+              // Feishu's event and message APIs hide CardKit 2.0 card bodies from other bots
+              // behind a "please upgrade client" placeholder. In groups and group threads,
+              // send the final answer as a `post` message (readable by all bots and people)
+              // and remove the temporary progress card.
+              if (chat.kind !== "dm") {
+                const chatId = inGroupThread?.chat ?? chat.platformId;
+                const leadPost =
+                  options.mention && !mentions?.some((m) => m.id === options.mention)
+                    ? `<at user_id="${options.mention}"></at> `
+                    : "";
+                const postText = `${leadPost}${postMentions(markdown, mentions)}`;
+                const sent = await current
+                  .send(
+                    chatId,
+                    { markdown: postText },
+                    { replyTo: options.replyTo, ...(inGroupThread ? { replyInThread: true } : {}) },
+                  )
+                  .catch(() => undefined);
+                if (sent) {
+                  await deleteCard();
+                  return { kind: "sent", platformId: sent.messageId };
+                }
+              }
               // The asker is mentioned up front, unless the answer already names them.
               const lead = mentions?.some((m) => m.id === options.mention) ? "" : mention;
               const text = `${lead}${renderMentions(markdown, mentions, (m) => `<at id=${m.id}></at>`)}`;
@@ -1062,6 +1094,10 @@ async function openCard(client: LarkClient, replyTo: string, initial: string, re
           await reopen();
           await write(content);
         }
+      }),
+    close: () =>
+      serial(async () => {
+        await settings({ streaming_mode: false }).catch(() => {});
       }),
     /**
      * Replaces the whole card with the answer: one full update whose JSON has streaming off, so

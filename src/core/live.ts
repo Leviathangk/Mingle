@@ -401,6 +401,10 @@ export class LiveReplies {
     void Promise.resolve(entry.inFlight)
       .then(() => entry.live)
       .then(async (live) => {
+        if (outcome === "answered" && live?.cancel) {
+          await live.cancel().catch(() => {});
+          return;
+        }
         const result = live ? await live.finish(`*${note}*`).catch(() => undefined) : undefined;
         // No live reply, or it could not be finished (QQ's stream window, a refused frame):
         // a failure still reaches the person, as its own message.
