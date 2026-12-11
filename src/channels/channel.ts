@@ -366,6 +366,8 @@ export interface LiveReply {
   update(markdown: string): Promise<void>;
   /** Replace the content with the final answer and close the reply. `mentions` as in `OutboundMessage`. */
   finish(markdown: string, mentions?: readonly Mention[]): Promise<SendResult>;
+  /** Remove the temporary progress reply cleanly when the answer already landed as its own message. */
+  cancel?(): Promise<void>;
 }
 
 /** One adapter instance per platform. Stateless across bots. */

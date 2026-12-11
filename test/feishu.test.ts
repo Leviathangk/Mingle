@@ -43,6 +43,7 @@ function message(partial: Partial<NormalizedMessage>): NormalizedMessage {
 function fakeLark() {
   const handlers = new Map<string, (arg: unknown) => unknown>();
   const sent: { to: string; input: unknown; opts: unknown }[] = [];
+  const deleted: string[] = [];
   const reactions: string[] = [];
   /** Streaming cards, as the CardKit calls left them. */
   const cards: {
@@ -190,6 +191,10 @@ function fakeLark() {
               const to = sent.find((_, i) => `om_out_${i + 1}` === path.message_id)?.to ?? "";
               return { code: 0, data: { items: [{ message_id: path.message_id, chat_id: `oc_dm_${to}` }] } };
             },
+            async delete({ path }: { path: { message_id: string } }) {
+              deleted.push(path.message_id);
+              return { code: 0, data: {} };
+            },
           },
           chatMembers: {
             async get({ path, params }: { path: { chat_id: string }; params?: { page_token?: string } }) {
@@ -236,6 +241,7 @@ function fakeLark() {
   return {
     channel,
     sent,
+    deleted,
     memberCalls,
     contactGets,
     isConnected: () => connected,
@@ -894,7 +900,7 @@ describe("feishu group messages permission", () => {
 });
 
 describe("feishu reactions and live cards", () => {
-  it("swaps OnIt for DONE, and streams one card that ends with the answer and an @-mention", async () => {
+  it("swaps OnIt for DONE, streams a progress card in groups, then replaces it with a post reply", async () => {
     const lark = fakeLark();
     const channel = feishuChannel({ api: fakeApi({ activated: () => true }), createChannel: () => lark.channel });
     const connection = await channel.connect(
@@ -917,16 +923,26 @@ describe("feishu reactions and live cards", () => {
     });
     await live?.update("**正在处理** · 3 秒\n\n· 运行命令");
     const result = await live?.finish("**周六**晴");
-    expect(result).toEqual({ kind: "sent", platformId: "om_card" });
+    // In groups, the final answer goes out as a post message so other bots can read it,
+    // and the temporary streaming progress card is deleted.
+    expect(result).toEqual({ kind: "sent", platformId: "om_out_1" });
+    expect(lark.deleted).toEqual(["om_card"]);
+    expect(lark.sent[0]).toEqual({
+      to: "oc_1",
+      input: { markdown: '<at user_id="ou_asker"></at> **周六**晴' },
+      opts: { replyTo: "om_1" },
+    });
     expect(lark.cards).toHaveLength(1);
     expect(lark.cards[0]).toMatchObject({
       replyTo: "om_1",
-      contents: ["**正在思考** · 0 秒", "**正在处理** · 3 秒\n\n· 运行命令", "<at id=ou_asker></at> **周六**晴"],
-      // Closed: no typing cursor, and the chat list previews the answer.
-      streaming: false,
-      summary: "**周六**晴",
+      contents: ["**正在思考** · 0 秒", "**正在处理** · 3 秒\n\n· 运行命令"],
     });
-    expect(lark.cards[0]?.sequences).toEqual([1, 2]);
+    expect(lark.cards[0]?.sequences).toEqual([1]);
+
+    // When settled via cancel (e.g. answered by a separate message send), the progress card is deleted.
+    const second = await connection.startLive?.(chat, { replyTo: "om_2", initial: "…" });
+    await second?.cancel?.();
+    expect(lark.deleted).toEqual(["om_card", "om_card"]);
     await connection.close();
   });
 
@@ -1202,20 +1218,34 @@ describe("feishu mentions (MING-107)", () => {
 
     const live = await connection.startLive?.(chat, { replyTo: "om_1", mention: "ou_asker", initial: "…" });
     await live?.finish("@Mingle产品经理想听你一句", mentions);
-    expect(lark.cards[0]?.contents.at(-1)).toBe("<at id=ou_asker></at> <at id=ou_pm></at>想听你一句");
+    expect(lark.sent[1]).toEqual({
+      to: "oc_1",
+      input: { markdown: '<at user_id="ou_asker"></at> <at user_id="ou_pm">Mingle产品经理</at>想听你一句' },
+      opts: { replyTo: "om_1" },
+    });
+    expect(lark.deleted).toEqual(["om_card"]);
 
     // The asker named in the answer is mentioned once, where the answer names them.
     const again = await connection.startLive?.(chat, { replyTo: "om_2", mention: "ou_asker", initial: "…" });
     await again?.finish("好的 @张三", [{ id: "ou_asker", name: "张三" }]);
-    expect(lark.cards[1]?.contents.at(-1)).toBe("好的 <at id=ou_asker></at>");
+    expect(lark.sent[2]).toEqual({
+      to: "oc_1",
+      input: { markdown: '好的 <at user_id="ou_asker">张三</at>' },
+      opts: { replyTo: "om_2" },
+    });
     expect(lark.cards[1]?.replyInThread).toBeUndefined();
 
-    // A live card inside a group thread replies in thread so it stays in that thread.
+    // A live reply inside a group thread streams in-thread, deletes the progress card, and posts the answer in-thread.
     const thread = { platformId: "oc_1:om_root", kind: "thread" as const };
     const inThread = await connection.startLive?.(thread, { replyTo: "om_3", mention: "ou_asker", initial: "…" });
     await inThread?.finish("Got it");
     expect(lark.cards[2]?.replyTo).toBe("om_3");
     expect(lark.cards[2]?.replyInThread).toBe(true);
+    expect(lark.sent[3]).toEqual({
+      to: "oc_1",
+      input: { markdown: '<at user_id="ou_asker"></at> Got it' },
+      opts: { replyTo: "om_3", replyInThread: true },
+    });
     await connection.close();
   });
 
