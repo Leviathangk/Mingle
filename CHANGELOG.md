@@ -3,6 +3,10 @@
 Each version's section is its release notes, and what the update window shows.
 Releases are cut as described in [docs/releasing.md](docs/releasing.md).
 
+## 0.4.21
+
+- In Feishu groups and group threads, Mingle now keeps the live progress card while working, then sends the final answer as a `post` message and deletes the temporary progress card. Other bots in the group can now read the full reply instead of seeing Feishu's `"请升级至最新版本客户端，以查看内容"` placeholder for CardKit 2.0 cards.
+
 ## 0.4.20
 
 - Added one-click remote SSH Mingle updates in both **Agent → Settings → Brain (Run on)** and **Settings → Remote SSH hosts** (including batch **Update all**), showing each remote host's running version compared to the local app.
