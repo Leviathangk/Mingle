@@ -58,6 +58,14 @@ export type InboundEvent =
   /** The owner turned its sender or group away. */
   | "refuse";
 
+/** First admission of a background message, before the ordinary state machine starts.
+ * Even a refused or braked mention consumes the opportunity to enter it. */
+export interface BotMention {
+  readonly kind: "bot_mention";
+  readonly chatId: string;
+  readonly state: "received" | "held" | "ignored";
+}
+
 export const INBOUND: Readonly<
   Record<InboundEvent, { readonly from: readonly InboundState[]; readonly to: InboundState }>
 > = {

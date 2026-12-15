@@ -62,11 +62,14 @@ describe("bots in a chat", () => {
   /** The session's environment, as the last turn had it: lets a test run the CLI as the agent. */
   let env: Record<string, string> = {};
 
-  async function setup() {
-    current = await rig(async (t) => {
-      env = t.options.env as Record<string, string>;
-      for (const id of messageIds(t.input)) await runCli(env, ["message", "reply", id], "ok");
-    });
+  async function setup(live = false) {
+    current = await rig(
+      async (t) => {
+        env = t.options.env as Record<string, string>;
+        for (const id of messageIds(t.input)) await runCli(env, ["message", "reply", id], "ok");
+      },
+      { live },
+    );
     return current;
   }
 
@@ -117,6 +120,83 @@ describe("bots in a chat", () => {
     expect(read.stdout).not.toContain("Thinking…");
   });
 
+  it("delivers the first explicit mention in a bot edit once, under the placeholder's ID", async () => {
+    const { mingle, channel, agentId, turns } = await setup(true);
+    const placeholder = channel.receive({ text: "Thinking…", sender: bob, addressedToBot: false });
+    const chat = mingle.store.agentChats(agentId)[0] as { id: string };
+    const original = mingle.store.messageByPlatformId(chat.id, placeholder.platformId);
+    if (!original) throw new Error("missing placeholder");
+    const edit = { ...placeholder, edited: true, addressedToBot: true, text: "Check staging" } as const;
+    // The adapter strips the mention, so the text can stay the same when the mention arrives.
+    channel.receive({ ...edit, mentioned: false });
+    expect(mingle.store.message(original.id)?.triggers).toBe(false);
+    channel.receive({ ...edit, mentioned: true });
+    channel.receive({ ...edit, mentioned: true });
+    expect(mingle.store.message(original.id)?.triggers).toBe(true);
+    await until(() => mingle.store.message(original.id)?.state === "replied");
+    channel.receive({ ...edit, text: "Check production", mentioned: true });
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.input).toContain("Check staging");
+    expect(mingle.store.chatMessages(chat.id, 10).filter((m) => m.direction === "in")).toMatchObject([
+      { id: original.id, body: "Check production", state: "replied" },
+    ]);
+    expect(channel.lives).toHaveLength(1);
+    expect(channel.lives[0]?.mention).toBeFalsy();
+    const human = channel.receive({ text: "How did it go?" });
+    expect(channel.lives[1]?.mention).toBe(human.sender.id);
+  });
+
+  it("routes a bot's edited channel message into the mentioned thread and asks before delivering", async () => {
+    current = await rig(async () => {}, { trust: "public", owner: "o1" });
+    const { mingle, channel, agentId, turns } = current;
+    const placeholder = channel.receive({ text: "Thinking…", sender: bob, addressedToBot: false });
+    const group = mingle.store.agentChats(agentId)[0];
+    if (!group) throw new Error("missing group");
+    const original = mingle.store.messageByPlatformId(group.id, placeholder.platformId);
+    if (!original) throw new Error("missing placeholder");
+    const edit = {
+      ...placeholder,
+      chat: { kind: "thread", platformId: "-100:123", parent: placeholder.chat },
+      edited: true,
+      mentioned: true,
+      addressedToBot: true,
+      text: "Review this",
+    } as const;
+    channel.receive(edit);
+    const thread = mingle.store.chatByPlatformId(group.connectionId, edit.chat.platformId);
+    expect(thread?.parentId).toBe(group.id);
+    expect(mingle.store.heldMessages(agentId)).toMatchObject([{ id: original.id, chatId: thread?.id }]);
+    mingle.store.moveInbound([original.id], "refuse");
+    mingle.store.setChatAccess(group.id, "allowed");
+    channel.receive(edit);
+    expect(mingle.store.message(original.id)?.state).toBe("ignored");
+    expect(turns).toHaveLength(0);
+  });
+
+  it("never promotes edits of human messages, DMs, history or blocked bot mentions", async () => {
+    const { mingle, channel, agentId, turns } = await setup();
+    const human = channel.receive({ text: "hello", addressedToBot: false });
+    const history = channel.receive({ sender: bob, earlier: true, text: "old", addressedToBot: false });
+    const dm = channel.receive({ text: "hello", sender: bob, chat: { kind: "dm", platformId: "dm" } });
+    const group = mingle.store.agentChats(agentId).find((c) => c.kind === "group");
+    if (!group) throw new Error("missing group");
+    const edit = { edited: true, text: "Review this", addressedToBot: true, mentioned: true } as const;
+    for (const { platformId, chat, sender } of [human, history, dm]) {
+      channel.receive({ platformId, chat, sender, ...edit });
+    }
+    const blocked = channel.receive({ text: "Thinking…", sender: bob, addressedToBot: false });
+    mingle.store.setChatAccess(group.id, "blocked");
+    channel.receive({ ...blocked, ...edit });
+    mingle.store.setChatAccess(group.id, "allowed");
+    channel.receive({ ...blocked, ...edit });
+    for (const chat of mingle.store.agentChats(agentId)) {
+      expect(mingle.store.chatMessages(chat.id, 10).every((m) => m.state === "ignored" && m.body === edit.text)).toBe(
+        true,
+      );
+    }
+    expect(turns).toHaveLength(0);
+  });
+
   it("keeps a group's earlier messages as background, even the ones that @ it", async () => {
     const { mingle, channel, agentId, turns } = await setup();
     channel.receive({ text: "@alex where on Saturday?", earlier: true, sentAt: Date.now() - 60_000 });
@@ -142,12 +222,19 @@ describe("bots in a chat", () => {
   it("stops bots waking it after five turns in a row, until a person speaks", async () => {
     const { mingle, channel, agentId, turns } = await setup();
     const ask = (text: string) => channel.receive({ text, sender: bob, mentioned: true });
-    for (let i = 1; i <= 5; i++) {
+    const editedAsk = (text: string) => {
+      const placeholder = channel.receive({ text: "Thinking…", sender: bob, addressedToBot: false });
+      return channel.receive({ ...placeholder, text, edited: true, mentioned: true, addressedToBot: true });
+    };
+    const first = editedAsk("@alex round 1");
+    channel.receive(first); // Duplicate edit counts once.
+    await until(() => turns.length === 1);
+    for (let i = 2; i <= 5; i++) {
       ask(`@alex round ${i}`);
       await until(() => turns.length === i);
     }
     const before = channel.sent.length;
-    ask("@alex round 6");
+    const stoppedEdit = editedAsk("@alex round 6");
     ask("@alex round 7");
     // Said once, not quoting the bot, and the bot's messages are kept without waking the agent.
     await until(() => channel.sent.some((m) => m.text.includes("back and forth")));
@@ -163,6 +250,8 @@ describe("bots in a chat", () => {
 
     // A person speaking, even without addressing the agent, gives bots their turns back.
     channel.receive({ text: "carry on, you two", addressedToBot: false });
+    channel.receive(stoppedEdit);
+    expect(mingle.store.messageByPlatformId(chat.id, stoppedEdit.platformId)?.triggers).toBe(false);
     ask("@alex round 8");
     await until(() => turns.length === 6);
   });

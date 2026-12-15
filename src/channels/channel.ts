@@ -257,8 +257,8 @@ export interface InboundMessage {
   readonly earlier?: true;
   /**
    * A new version of a message delivered before: its sender edited it, as bots do when they stream
-   * a reply into a placeholder. The core replaces the text it kept and wakes no one; an edit of a
-   * message it never saw is dropped.
+   * a reply into a placeholder. The core updates the text and considers a bot's first explicit
+   * group mention for delivery. An edit of a message it never saw is dropped.
    */
   readonly edited?: true;
 }

@@ -3,7 +3,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlit
 import type { ChatKind, Platform } from "../channels/channel.ts";
 import type { HearTier } from "../core/hearing.ts";
 import { shortId } from "../core/ids.ts";
-import { INBOUND, type InboundEvent } from "../core/inbound.ts";
+import { type BotMention, INBOUND, type InboundEvent } from "../core/inbound.ts";
 import { searchTerms } from "../core/terms.ts";
 import { defaultProxySettings, type ProxyMode, type ProxySettings } from "../platform/proxy.ts";
 
@@ -174,6 +174,8 @@ export interface Message {
   attachments: Attachment[];
   replyTo: string | null;
   triggers: boolean;
+  /** Live bot background message that has never mentioned this agent. */
+  awaitingMention?: boolean;
   state: InboundState | OutboundState;
   createdAt: number;
   /** Inbound, while `waiting`: when Mingle delivers it again. */
@@ -1072,6 +1074,7 @@ export class Store {
     attachments: Omit<Attachment, "id">[];
     replyTo: string | null;
     triggers: boolean;
+    awaitingMention?: boolean;
     /** A trigger from someone the owner has not let in yet: kept as `held` (docs/spec.md 4.7). */
     held?: boolean;
     createdAt: number;
@@ -1080,8 +1083,8 @@ export class Store {
     const attachments = input.attachments.map((a) => ({ ...a, id: this.mintFileId() }));
     const result = this.db
       .prepare(
-        `INSERT INTO messages (id, chat_id, direction, platform_id, sender_id, sender_name, body, attachments, reply_to, triggers, state, created_at)
-         VALUES (?, ?, 'in', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO messages (id, chat_id, direction, platform_id, sender_id, sender_name, body, attachments, reply_to, triggers, state, created_at, awaiting_mention)
+         VALUES (?, ?, 'in', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       )
       .run(
         id,
@@ -1095,6 +1098,7 @@ export class Store {
         input.triggers ? 1 : 0,
         input.triggers ? (input.held ? "held" : "received") : "ignored",
         input.createdAt,
+        input.awaitingMention ? 1 : 0,
       );
     return result.changes ? this.message(id) : undefined;
   }
@@ -1162,7 +1166,15 @@ export class Store {
    * late or repeated event cannot overwrite a newer state. Returns the IDs that moved.
    * `deliver` records `inputId`; `retry` clears the nudge so the message is nudged again.
    */
-  moveInbound(ids: readonly string[], event: InboundEvent, inputId?: string, retryAt?: number): string[] {
+  moveInbound(ids: readonly string[], event: InboundEvent | BotMention, inputId?: string, retryAt?: number): string[] {
+    if (typeof event === "object") {
+      // A mention can turn channel background into a thread message. Keep its ID and references.
+      const admit = this.db.prepare(
+        `UPDATE messages SET awaiting_mention = 0, chat_id = ?, triggers = ?, state = ?
+         WHERE id = ? AND direction = 'in' AND awaiting_mention = 1 AND triggers = 0 AND state = 'ignored'`,
+      );
+      return ids.filter((id) => admit.run(event.chatId, event.state === "ignored" ? 0 : 1, event.state, id).changes);
+    }
     const rule = INBOUND[event];
     // `hold` sets when to try again and counts the wait; leaving `waiting` clears the time; the
     // owner's retry starts the count over.
@@ -2193,6 +2205,7 @@ function toMessage(r: Row): Message {
     attachments: r.attachments ? (JSON.parse(String(r.attachments)) as Attachment[]) : [],
     replyTo: str(r.reply_to),
     triggers: r.triggers === 1,
+    ...(r.awaiting_mention === 1 ? { awaitingMention: true } : {}),
     state: String(r.state) as Message["state"],
     createdAt: Number(r.created_at),
     retryAt: r.retry_at == null ? null : Number(r.retry_at),
