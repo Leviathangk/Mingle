@@ -11,6 +11,7 @@ import type {
   ChannelEvents,
   ChatRef,
   InboundMessage,
+  LiveOptions,
   OutboundMessage,
   Platform,
   ReactionState,
@@ -43,6 +44,7 @@ export class FakeChannel implements Channel {
   readonly lives: {
     chat: ChatRef;
     replyTo: string;
+    mention: string | undefined;
     platformId: string;
     updates: string[];
     final: string | undefined;
@@ -156,11 +158,12 @@ export class FakeChannel implements Channel {
       },
       ...(this.liveEnabled
         ? {
-            startLive: async (chat: ChatRef, options: { replyTo: string; initial: string }) => {
+            startLive: async (chat: ChatRef, options: LiveOptions) => {
               const platformId = String(this.seq++);
               const record = {
                 chat,
                 replyTo: options.replyTo,
+                mention: options.mention,
                 platformId,
                 updates: [options.initial],
                 final: undefined as string | undefined,
