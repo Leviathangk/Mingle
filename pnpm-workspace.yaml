@@ -5,6 +5,6 @@ minimumReleaseAgeExclude:
 allowBuilds:
   "@google/genai": false
   protobufjs: false
-# Remove the Devin ACP terminal and Grok background task patch once OAR ships the fixes.
+# Remove the Devin ACP terminal, CodeBuddy ACP terminal and Grok background task patches once OAR ships the fixes.
 patchedDependencies:
   "@botiverse/oar@0.136.0": patches/@botiverse__oar@0.136.0.patch

@@ -334,7 +334,7 @@ Raft 的做法更重。从它的源码和 agent 提示词看：忙碌时只给 a
 
 **接入前检查兼容性。** 安装了 harness 不代表它具备 Mingle 所需能力。发现时检查 OAR 声明是否支持追加角色／操作指南和传递会话环境；不满足的仍显示在列表中，但不可选择，并说明下一步。OAR 0.120.0 起内置 Devin（`devin acp`）和 Factory Droid（`droid exec`）：Devin 的声明拒绝追加系统提示（操作指南随第一条输入带上）、不拒绝环境变量，Factory Droid 两者都支持。OAR 的 Pi Durable 需要宿主自带可选的原生依赖，不在 `defaultRuntimes` 里，Mingle 暂不接入。OAR 0.136.0 起按安装版本给出拒绝项（`installedSessionCapabilities`）：OpenCode 1.x 和 2.0.30 起的 2.x 接受追加系统提示，2.0.0–2.0.29 不接受，Mingle 改为在第一条消息里带上操作指南，不再按版本禁用 OpenCode。打开会话时 harness 拒绝了声明里没写的追加系统提示，也同样退回到第一条消息带指南。创建和修改大脑的 API 同样检查，不能靠绕过界面启用。
 
-Devin ACP 把完整的 shell 命令放在 `terminal/create` 的 `command` 中，不传 `args`。在 OAR 发布修复前，Mingle 对锁定的版本打补丁，只为 Devin 启用 OAR 已有的 shell 命令模式；带 `args` 的请求仍直接启动可执行文件。
+Devin ACP 和 CodeBuddy ACP 都把完整的 shell 命令放在 `terminal/create` 的 `command` 中，不传 `args`。在 OAR 发布修复前，Mingle 对锁定的版本打补丁，只为这两者启用 OAR 已有的 shell 命令模式；带 `args` 的请求仍直接启动可执行文件。
 
 新建 Agent、应用启动恢复 Agent，以及修改角色或大脑后，立即尝试打开真实会话，成功后复用它处理消息；检查阶段不投递输入、不调用模型、不发送 IM 消息。这样登录、配置和仅在打开会话时才能发现的能力问题会在第一条消息之前显示。失败时保留角色、记忆、连接和消息记录，不自动切换大脑。启动检查本身不处理消息；后续若消息投递仍失败，按 4.3 标为"出错未回复"并通知发送者，修复后由 owner 点击"重试"，不会自动重发。启动检查不能证明模型会正确执行回复、恢复或压缩后的行为，这些仍由真实 harness 的端到端验证覆盖。
 
