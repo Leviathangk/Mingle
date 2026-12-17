@@ -1,3 +1,16 @@
+diff --git a/dist/runtimes/codebuddy/session.js b/dist/runtimes/codebuddy/session.js
+index a0d46f8339a98f4f18ff78af2d7ff9d65ebbf116..433997c908d0b1a8b3dd438ecbcc0d15ebc39bc7 100644
+--- a/dist/runtimes/codebuddy/session.js
++++ b/dist/runtimes/codebuddy/session.js
+@@ -10,6 +10,8 @@
+     ...((options.disallowedTools?.length ?? 0) === 0 ? [] : ["--disallowedTools", options.disallowedTools?.join(",") ?? ""])];
+ export const codebuddyAcpProfile = {
+     args,
++    // CodeBuddy sends the full shell command in terminal/create without args.
++    terminalShellCommand: true,
+     capabilities: { queue: { durable: false }, attribution: "opaque" },
+     requestTimeoutMs: 30_000,
+     modelViaConfigOption: true,
 diff --git a/dist/runtimes/devin/session.js b/dist/runtimes/devin/session.js
 index eec2057ab2dad35541b77ac541fe6666ac031019..f37145db6329677e321feed5d5e0c0ddc13b32a4 100644
 --- a/dist/runtimes/devin/session.js
