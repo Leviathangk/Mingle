@@ -153,6 +153,23 @@ func (t texts) status(status string) string {
 	return status
 }
 
+func (t texts) doing(n int) string {
+	if t.zh {
+		return fmt.Sprintf("在做 %d 件事", n)
+	}
+	return fmt.Sprintf("%d under way", n)
+}
+
+func (t texts) taskCount(n int) string {
+	if t.zh {
+		return fmt.Sprintf("%d 件事", n)
+	}
+	if n == 1 {
+		return "1 task"
+	}
+	return fmt.Sprintf("%d tasks", n)
+}
+
 func (t texts) workingOn(task string) string {
 	if t.zh {
 		return "工作中：" + task

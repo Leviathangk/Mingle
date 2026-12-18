@@ -223,11 +223,11 @@ try {
   );
   // Work Alex does beside the conversation (docs/spec.md 4.13): one under way, one waiting its turn,
   // one done today. Inserted after the daemon started, so nothing tries to run them.
-  const line = (id, title, state, status, from, chat, ago, summary = null) =>
+  const line = (id, title, state, status, from, chat, ago, summary = null, agent = alex) =>
     insert(
       "INSERT INTO tasks (id, agent_id, title, status, from_message, from_chat, line_state, brief, summary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'brief', ?, ?, ?)",
       id,
-      alex.id,
+      agent.id,
       title,
       status,
       from,
@@ -372,6 +372,8 @@ try {
   for (let i = 0; i < 31; i++) {
     msg(`h${i}`, "c7", "in", "Owner", `Later message ${i}`, "unanswered", 60_000 - i * 1000);
   }
+  // Riley's main conversation is idle while a task is still running.
+  line("triley", "Check the ridge route", "running", "in_progress", "h0", "c7", 50_000, null, doneAgent);
   conn("n10", sharedAgent.id, "wechat", "嘟嘟", "connected", null, "me@im.wechat");
   conn("n11", sharedAgent.id, "wechat", "嘟嘟", "connected", null, "her@im.wechat");
   const contact = (id, connection, platformId, alias) =>
@@ -636,7 +638,7 @@ try {
       assert.ok(dom.includes(zh ? "群里怎么叫它" : "What the group calls it"), "group names missing");
       assert.ok(dom.includes("Xiangshan Leader"), "a group name is not shown");
       assert.ok(dom.includes(zh ? "在旁听" : "Listening in"), "hearing status missing");
-      assert.ok(dom.includes(zh ? "在做 2 件事" : "2 under way"), "work under way not counted");
+      assert.ok(dom.includes(zh ? "工作中 · 2 件事" : "Working · 2 tasks"), "work under way not counted");
       assert.ok(dom.includes(zh ? "排队中" : "Queued"), "queued work not shown");
       assert.ok(!dom.includes(zh ? "上手" : "Getting started"), "answered agent still shows onboarding");
       assert.ok(
@@ -722,6 +724,9 @@ try {
     // Answered long ago, then 31 newer inbound pushed the reply out of the activity window.
     "onboard-done": (dom, zh) => {
       assert.ok(dom.includes("Later message 30"), "completed agent activity did not render");
+      const work = zh ? "在做 1 件事" : "1 under way";
+      assert.ok(dom.includes(`>${work}</span>`), "header should show the task instead of idle");
+      assert.ok(dom.includes(`>${work} · Telegram</span>`), "sidebar should show the task before the app");
       assert.ok(!dom.includes(zh ? "上手" : "Getting started"), "answered agent still shows onboarding");
       assert.ok(!dom.includes(zh ? "正在回复" : "got it and is answering"), "answered agent shows replying");
     },
