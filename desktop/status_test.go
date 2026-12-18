@@ -43,6 +43,31 @@ func TestAgentLine(t *testing.T) {
 	}
 }
 
+func TestAgentLineWithBackgroundWork(t *testing.T) {
+	a := agent("Alex", "idle", conn("n1", "feishu", "connected"))
+	a.Doing = 1
+	for _, c := range []struct{ status, zh, en string }{
+		{"idle", "在做 1 件事", "1 under way"},
+		{"thinking", "思考中 · 1 件事", "Thinking · 1 task"},
+		{"working", "工作中 · 1 件事", "Working · 1 task"},
+		{"error", "出错 · 1 件事", "Error · 1 task"},
+		{"paused", "已暂停", "Paused"},
+		{"offline", "离线", "Offline"},
+	} {
+		a.Status = c.status
+		if got := agentLine(a, zhTexts()); got != c.zh {
+			t.Errorf("%s: got %q, want %q", c.status, got, c.zh)
+		}
+		if got := agentLine(a, enTexts()); got != c.en {
+			t.Errorf("%s: got %q, want %q", c.status, got, c.en)
+		}
+	}
+	a.Status, a.Task, a.Doing = "working", ptr("Check routes"), 2
+	if got := agentLine(a, enTexts()); got != "Working: Check routes · 2 tasks" {
+		t.Errorf("working with title: %q", got)
+	}
+}
+
 func TestNeeds(t *testing.T) {
 	en := enTexts()
 	bob := agent("Bob", "idle", conn("n2", "feishu", "awaiting_approval"))
@@ -75,6 +100,7 @@ func TestShownAgents(t *testing.T) {
 		s.Agents = append(s.Agents, agent(name, "idle", conn("n"+name, "telegram", "connected")))
 	}
 	s.Agents[6].Status = "working"
+	s.Agents[4].Doing = 2
 	s.Agents[5].Connections[0].State = "error"
 	shown, rest := shownAgents(s)
 	names := func(list []agentSummary) (out []string) {
@@ -83,10 +109,10 @@ func TestShownAgents(t *testing.T) {
 		}
 		return out
 	}
-	if got := names(shown); !reflect.DeepEqual(got, []string{"f", "g", "a", "b", "c"}) {
+	if got := names(shown); !reflect.DeepEqual(got, []string{"e", "f", "g", "a", "b"}) {
 		t.Errorf("shown = %v", got)
 	}
-	if got := names(rest); !reflect.DeepEqual(got, []string{"d", "e"}) {
+	if got := names(rest); !reflect.DeepEqual(got, []string{"c", "d"}) {
 		t.Errorf("rest = %v", got)
 	}
 	small := &summary{Agents: s.Agents[:3]}

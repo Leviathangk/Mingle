@@ -17,6 +17,7 @@ type agentSummary struct {
 	Slug        string              `json:"slug"`
 	Name        string              `json:"name"`
 	Status      string              `json:"status"`
+	Doing       int                 `json:"doing"`
 	Task        *string             `json:"task"`
 	Connections []connectionSummary `json:"connections"`
 	Failed      int                 `json:"failed"`
@@ -136,10 +137,17 @@ func agentLine(a agentSummary, t texts) string {
 		}
 		return t.status("offline")
 	}
+	label := t.status(a.Status)
 	if a.Status == "working" && a.Task != nil && *a.Task != "" {
-		return t.workingOn(*a.Task)
+		label = t.workingOn(*a.Task)
 	}
-	return t.status(a.Status)
+	if a.Doing > 0 && a.Status != "offline" {
+		if a.Status == "idle" {
+			return t.doing(a.Doing)
+		}
+		label += " · " + t.taskCount(a.Doing)
+	}
+	return label
 }
 
 // shownAgents picks the agents the menu lists by name: all of them up to five,
@@ -153,6 +161,9 @@ func shownAgents(s *summary) (shown, rest []agentSummary) {
 		return s.Agents, nil
 	}
 	pressing := func(a agentSummary) bool {
+		if a.Status == "idle" && a.Doing > 0 && a.online() {
+			return true
+		}
 		if a.Failed > 0 || a.Unanswered > 0 || a.Status == "working" || a.Status == "thinking" || a.Status == "error" {
 			return true
 		}

@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Runtime, Session } from "@botiverse/oar";
 import { type ScriptedTurn, scriptedRuntime } from "@botiverse/oar/testing";
@@ -5,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Lines, MAX_LINES } from "../src/core/lines.ts";
 import { renderManual } from "../src/core/manual.ts";
 import { type Harness, type HarnessEvents, oarHarness } from "../src/harness/harness.ts";
-import { messageIds, type Rig, rig, runCli, until } from "./helpers.ts";
+import { messageIds, type Rig, rig, runCli, runCliNode, until } from "./helpers.ts";
 
 /** Several things at once (docs/spec.md 4.13): lines beside the main session. */
 
@@ -58,6 +59,17 @@ describe("lines", () => {
 
     channel.receive({ text: "@Alex Fix the login on Safari" });
     await until(() => task && channel.sent.some((m) => m.text === "On it.") && !mingle.runtime(agentId)?.busy);
+    // Both the console and the menu need the count without changing the main session's status.
+    for (const path of ["/v1/admin/status", "/v1/admin/summary"]) {
+      const { agents } = (await current.admin("GET", path)).json as { agents: unknown[] };
+      expect(agents[0]).toMatchObject({ status: "idle", doing: 1 });
+    }
+    writeFileSync(
+      join(current.home, "runtime.json"),
+      JSON.stringify({ url: current.url, adminToken: mingle.adminToken }),
+    );
+    const status = await runCliNode({ MINGLE_HOME: current.home }, ["status"]);
+    expect(status.stdout).toContain("  1 under way\n");
     // While the line works, the main session answers something else at once.
     channel.receive({ text: "@Alex when is the meeting?" });
     await until(() => channel.sent.some((m) => m.text === "10:30."));

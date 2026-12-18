@@ -728,27 +728,34 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
 
 export const AgentStatusText = memo(function AgentStatusText({
   status,
+  doing,
   detail,
   where,
-  more,
+  apps,
 }: {
   status: AgentStatus;
+  doing: number;
   detail?: string | null;
   /** The SSH host it runs on; the status reads "unknown" while that host is out of reach. */
   where?: { host: string; reachable: boolean };
-  /** What follows, such as the chat apps in the sidebar. */
-  more?: string;
+  apps?: string;
 }) {
   const { t } = useI18n();
   const known = where?.reachable !== false;
+  // Paused agents keep their lines for resume. An unreachable host only has a cached count.
+  const hasWork = known && status !== "paused" && status !== "offline" && doing > 0;
+  const backgroundOnly = status === "idle" && hasWork;
+  let label = known ? t(`status.${status}`) : t("ssh.unknown");
+  if (backgroundOnly) label = t("agent.doing", { count: String(doing) });
+  else if (hasWork) label += ` · ${doing === 1 ? t("agent.oneTask") : t("agent.taskCount", { count: String(doing) })}`;
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      {known ? <StatusDot state={status} /> : null}
+      {known ? <StatusDot state={backgroundOnly ? "working" : status} /> : null}
       <span className="truncate">
-        {known ? t(`status.${status}`) : t("ssh.unknown")}
+        {label}
         {known && detail && status === "working" ? ` · ${detail}` : ""}
         {where ? ` · ${where.host}` : ""}
-        {more ? ` · ${more}` : ""}
+        {apps ? ` · ${apps}` : ""}
       </span>
     </span>
   );

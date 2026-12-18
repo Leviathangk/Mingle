@@ -927,6 +927,8 @@ interface AgentView {
   harness: string;
   status: string;
   statusDetail: string | null;
+  doing: number;
+  remote?: { reachable: boolean };
   home: string;
   connections: { id: string; platform: string; bot: string | null; state: string; owner: boolean }[];
 }
@@ -935,10 +937,13 @@ function agentLine(a: AgentView): string {
   const conns = a.connections.map(
     (c) => `${c.platform}:${c.bot ?? "?"} ${c.state}${c.owner ? "" : " (no owner yet)"} [${c.id}]`,
   );
-  return [
-    `${a.name} (${a.slug})  ${a.harness}  ${a.status}${a.statusDetail ? `: ${a.statusDetail}` : ""}`,
-    ...conns.map((c) => `  ${c}`),
-  ].join("\n");
+  let status = a.status + (a.statusDetail ? `: ${a.statusDetail}` : "");
+  if (a.remote?.reachable === false) status = "status unknown";
+  else if (a.doing > 0 && a.status !== "paused" && a.status !== "offline") {
+    status =
+      a.status === "idle" ? `${a.doing} under way` : `${status} · ${a.doing} ${a.doing === 1 ? "task" : "tasks"}`;
+  }
+  return [`${a.name} (${a.slug})  ${a.harness}  ${status}`, ...conns.map((c) => `  ${c}`)].join("\n");
 }
 
 // --------------------------------------------------------------------- log

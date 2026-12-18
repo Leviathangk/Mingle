@@ -392,12 +392,7 @@ export const AgentPage = memo(function AgentPage({
         leading={<Avatar name={agent.name} src={agent.avatar} size={26} />}
         title={agent.name}
         meta={
-          <AgentStatusText
-            status={agent.status}
-            detail={agent.statusDetail}
-            where={agent.remote}
-            {...(agent.doing ? { more: t("agent.doing", { count: String(agent.doing) }) } : {})}
-          />
+          <AgentStatusText status={agent.status} doing={agent.doing} detail={agent.statusDetail} where={agent.remote} />
         }
         actions={
           <>

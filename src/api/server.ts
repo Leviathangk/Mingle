@@ -873,6 +873,7 @@ export function createApi(mingle: Mingle): Hono<Env> {
           slug: agent.slug,
           name: agent.name,
           status: agent.status,
+          doing: mingle.lines.busy(agent.id),
           task: store.tasks(agent.id, false).find((t) => t.status === "in_progress")?.title ?? null,
           // `retrying`: offline but Mingle tries again by itself, so it is "down", not something to fix.
           connections: connections.map((n) => ({

@@ -368,9 +368,6 @@ const SidebarAgentRow = memo(function SidebarAgentRow({
     .map((p) => t(`platform.${p}` as MessageKey))
     .join(t("list.separator"));
   const keys = KEYS.agent(i);
-  const more = [a.doing ? t("agent.doing", { count: String(a.doing) }) : "", apps]
-    .filter(Boolean)
-    .join(t("list.separator"));
   const warm = on ? undefined : () => prefetchAgent(a);
   return (
     <Shortcut label={a.name} keys={keys} side="right">
@@ -392,7 +389,7 @@ const SidebarAgentRow = memo(function SidebarAgentRow({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium">{a.name}</span>
           <span className="text-caption text-ink2">
-            <AgentStatusText status={a.status} where={a.remote} more={more} />
+            <AgentStatusText status={a.status} doing={a.doing} where={a.remote} apps={apps} />
           </span>
         </span>
         {a.chat?.unread ? (
