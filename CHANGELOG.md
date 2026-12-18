@@ -3,6 +3,10 @@
 Each version's section is its release notes, and what the update window shows.
 Releases are cut as described in [docs/releasing.md](docs/releasing.md).
 
+## 0.4.24
+
+- When an agent's main conversation is idle but background tasks are still running or queued, the console sidebar, page header, desktop menu and `mingle` CLI now show the working indicator with the running and queued count, instead of a misleading "Idle". Paused, offline and unreachable agents no longer show stale counts.
+
 ## 0.4.23
 
 - Fixed CodeBuddy agents failing to run shell commands: any command with arguments (for example `ls -la`) used to fail with `spawn ... ENOENT`. Mingle now runs CodeBuddy's terminal commands through the shell, as it already does for Devin.
