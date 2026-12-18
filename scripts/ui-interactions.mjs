@@ -38,6 +38,7 @@ const LOCALES = {
     profileTitle: "Name and picture",
     envAdd: "Add",
     activity: "Activity",
+    chat: "Chat",
     pause: "Pause",
     closeTask: "Close task: ",
     closeTaskYes: "Close task",
@@ -107,6 +108,7 @@ const LOCALES = {
     profileTitle: "名字和头像",
     envAdd: "添加",
     activity: "动态",
+    chat: "私聊",
     pause: "暂停",
     closeTask: "关闭任务：",
     closeTaskYes: "关闭任务",
@@ -1467,12 +1469,16 @@ export async function reviewInteractions({
         [...document.querySelectorAll('header [role="radio"]')].some(
           (b) => b.textContent.trim() === label && b.getAttribute("aria-checked") === "true",
         );
-      if (modifier === 4) await press("}", "BracketRight", 221, modifier | 8);
-      else await press("PageDown", "PageDown", 34, modifier);
-      await until("settings tab by shortcut", tabChecked, labels.settings);
-      if (modifier === 4) await press("{", "BracketLeft", 219, modifier | 8);
-      else await press("PageUp", "PageUp", 33, modifier);
-      await until("activity tab by shortcut", tabChecked, labels.activity);
+      for (const label of [labels.chat, labels.settings]) {
+        if (modifier === 4) await press("}", "BracketRight", 221, modifier | 8);
+        else await press("PageDown", "PageDown", 34, modifier);
+        await until(`${label} tab by shortcut`, tabChecked, label);
+      }
+      for (const label of [labels.chat, labels.activity]) {
+        if (modifier === 4) await press("{", "BracketLeft", 219, modifier | 8);
+        else await press("PageUp", "PageUp", 33, modifier);
+        await until(`${label} tab by shortcut`, tabChecked, label);
+      }
 
       // Holding the modifier alone shows every shortcut beside its button; letting go hides them.
       const hintsShown = () => {
@@ -1495,7 +1501,7 @@ export async function reviewInteractions({
       await sleep(200);
       assert(await call(hintsHidden), `${tag}: hints showed before the hold delay`);
       const shown = await until("hints while held", hintsShown);
-      // Two tabs, at least two agents, New agent and Settings.
+      // The next tab, at least two agents, New agent and Settings.
       assert(shown >= (width < 768 ? 2 : 6), `${tag}: only ${shown} hints`);
       assert(await call(pageFits), `${tag}: horizontal overflow with hints`);
       await shot(`${localeName}-${width}-shortcut-hints`);
@@ -2019,20 +2025,23 @@ export async function reviewInteractions({
         labels.ignored,
       );
 
-      // The real API agrees: nothing left needing the owner, the record is ignored.
+      // Ignoring the group message must leave Alex's unrelated private-chat failure intact.
+      const remaining = agentSlug === slug ? ["mL7"] : [];
       const auth = { headers: { authorization: `Bearer ${token}` } };
       const summary = await (await fetch(`${url}/v1/admin/summary`, auth)).json();
       const agentSummary = summary.agents.find((a) => a.slug === agentSlug);
       assert(
-        agentSummary && agentSummary.failed === 0 && agentSummary.unanswered === 0,
-        `${tag}: summary still counts ${JSON.stringify(agentSummary)}`,
+        agentSummary && agentSummary.failed === remaining.length && agentSummary.unanswered === 0,
+        `${tag}: unexpected summary counts ${JSON.stringify(agentSummary)}`,
       );
       const activity = await (await fetch(`${url}/v1/admin/agents/${agentSlug}/activity`, auth)).json();
       const record = activity.find((m) => m.body === bodyText);
       assert(record?.state === "ignored" && record.triggers, `${tag}: message not ignored ${JSON.stringify(record)}`);
+      const retryable = activity.filter((m) => m.state === "failed" || m.state === "unanswered");
       assert(
-        !activity.some((m) => m.state === "failed" || m.state === "unanswered"),
-        `${tag}: agent still has retryable messages`,
+        retryable.length === remaining.length &&
+          retryable.every((m) => m.state === "failed" && remaining.includes(m.id)),
+        `${tag}: ignoring a message changed other retryable messages`,
       );
     };
 
@@ -2059,17 +2068,22 @@ export async function reviewInteractions({
         await until("remote location", () =>
           document.body.textContent.includes("developer@remote-development-machine.example"),
         );
+        const remoteStatus = (label) =>
+          document
+            .querySelector("header")
+            ?.textContent.includes(`${label} · developer@remote-development-machine.example`);
+        assert(await call(remoteStatus, zh ? "在做 2 件事" : "2 under way"), "remote header missing active work");
         assert(await call(pageFits), "remote status overflows");
         await shot(`${localeName}-${width}-ssh-online`);
         await spaNav("/new");
-        // Running elsewhere is a word in the brain step's hint, not a field above the form.
-        await until(
-          "location word",
-          (label) => !!document.querySelector(`main button[aria-label="${label}"]`),
-          zh ? "运行位置" : "Run on",
+        const locationGroup = `main [role="radiogroup"][aria-label="${zh ? "运行位置" : "Run on"}"]`;
+        const remoteChoice = await until(
+          "location picker",
+          centerOfText,
+          locationGroup,
+          '[role="radio"]',
+          zh ? "远端 SSH" : "Remote SSH",
         );
-        // The chosen brain's model picker is a legitimate select here; only the SSH
-        // form's own controls may not take room before the location menu is opened.
         assert(
           await call(
             (model) =>
@@ -2077,23 +2091,19 @@ export async function reviewInteractions({
               !document.querySelector('input[placeholder="user@host"]'),
             zh ? "模型" : "Model",
           ),
-          "location takes room before it is opened",
+          "SSH controls visible for a local agent",
         );
         await shot(`${localeName}-${width}-ssh-local`);
-        await clickEl(
-          await call(
-            (label) => {
-              const r = document.querySelector(`main button[aria-label="${label}"]`).getBoundingClientRect();
-              return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-            },
-            zh ? "运行位置" : "Run on",
-          ),
+        await clickEl(remoteChoice);
+        const addHost = await until(
+          "host picker",
+          centerOfText,
+          "main",
+          "button",
+          zh ? "添加 SSH 主机…" : "Add SSH host…",
         );
-        await until("location menu", () => document.querySelectorAll('[role="menuitemradio"]').length === 3);
         await shot(`${localeName}-${width}-ssh-menu`);
-        await clickEl(
-          await call(centerOfText, "body", '[role="menuitemradio"]', zh ? "添加 SSH 主机…" : "Add SSH host…"),
-        );
+        await clickEl(addHost);
         await until("host form", () => !!document.querySelector('input[placeholder="user@host"]'));
         await until("config aliases", () => !!document.querySelector('option[value="review-fixture"]'));
         assert(await call(pageFits), "SSH host form overflows");
@@ -2175,10 +2185,7 @@ export async function reviewInteractions({
           "host changed during installation",
         );
         assert(
-          await call(
-            (label) => !document.querySelector(`main button[aria-label="${label}"]`),
-            zh ? "运行位置" : "Run on",
-          ),
+          await call((group) => document.querySelectorAll(`${group} button:disabled`).length === 2, locationGroup),
           "location can be left during installation",
         );
         await shot(`${localeName}-${width}-ssh-install-running`);
@@ -2261,6 +2268,7 @@ export async function reviewInteractions({
           (text) => document.body.textContent.includes(text),
           zh ? "SSH 暂时无法连接" : "SSH is unreachable",
         );
+        assert(await call(remoteStatus, zh ? "状态未知" : "Status unknown"), "remote header shows stale work");
         assert(await call(pageFits), "unreachable remote page overflows");
         await shot(`${localeName}-${width}-ssh-offline`);
         // A rebooted host is prepared again from its agent's page, in place.
