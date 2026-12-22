@@ -449,7 +449,7 @@ export class AgentRuntime {
   }
 
   /**
-   * The agent's variables changed. They reach the harness when its process starts, so reopen
+   * The agent's variables or effort changed. They apply when the session opens, so reopen
    * (resuming the same conversation) now if idle, or after the current turn: never mid-work.
    */
   async refresh(): Promise<void> {
@@ -894,6 +894,7 @@ export class AgentRuntime {
       {
         harness: agent.harness,
         model: agent.model,
+        effort: agent.effort,
         cwd: this.deps.homeDir,
         resume: fresh ? null : agent.sessionId,
         appendSystemPrompt: renderManual(agent.name, readRole(this.deps.homeDir), process.platform, Object.keys(own)),

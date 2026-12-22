@@ -42,6 +42,7 @@ export interface ModelInfo {
   readonly name: string;
   /** The model the harness uses when none is chosen, where it says so. */
   readonly isDefault?: boolean;
+  readonly effortLevels?: readonly string[];
   readonly provider?: string;
   /** Listed, but the harness refuses it as it is (often: the CLI needs an upgrade). */
   readonly disabled?: string;
@@ -55,6 +56,7 @@ export type ModelList =
 export interface OpenOptions {
   readonly harness: string;
   readonly model?: string | null;
+  readonly effort?: string | null;
   readonly cwd: string;
   /** Previous session id. When the harness no longer has it, a fresh session opens instead. */
   readonly resume?: string | null;
@@ -760,6 +762,7 @@ export function oarHarness(source: RuntimeSource = defaultRuntimes, options: { v
           id: m.id,
           name: m.displayName ?? m.id,
           ...(m.default ? { isDefault: true } : {}),
+          ...(m.effortLevels?.length ? { effortLevels: m.effortLevels } : {}),
           ...(m.provider ? { provider: m.provider.displayName ?? m.provider.id } : {}),
           ...(m.disabled ? { disabled: m.disabled.reason } : {}),
         })),
@@ -784,6 +787,7 @@ export function oarHarness(source: RuntimeSource = defaultRuntimes, options: { v
         ...(canAppend ? { appendSystemPrompt: instructions } : {}),
         ...(canEnv ? { env: options.env } : {}),
         ...(options.model ? { model: options.model } : {}),
+        ...(options.effort ? { effort: options.effort } : {}),
       };
       let session: Session;
       let resumed = false;

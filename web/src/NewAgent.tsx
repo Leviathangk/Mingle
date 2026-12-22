@@ -10,6 +10,7 @@ import {
   Button,
   DiceIcon,
   Field,
+  GroupRow,
   HarnessIcon,
   Input,
   PageHeader,
@@ -140,6 +141,11 @@ export function NewAgent({
   const [role, setRole] = useState("");
   const [harness, setHarness] = useState("");
   const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  function chooseModel(id: string) {
+    setModel(id);
+    setEffort("");
+  }
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -168,7 +174,13 @@ export function NewAgent({
     setBusy(true);
     setError(null);
     try {
-      const agent = await api.createAgent({ name: name.trim(), role, harness, ...(model ? { model } : {}) });
+      const agent = await api.createAgent({
+        name: name.trim(),
+        role,
+        harness,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+      });
       // The shell must know the new agent before we route to it, or it treats the slug as gone.
       await onCreated(agent);
       // Straight on to the next step: putting it in a chat app.
@@ -184,7 +196,7 @@ export function NewAgent({
     if (next.host === place.host && !next.setup) void reloadBrains();
     setPlace(next);
     setHarness("");
-    setModel("");
+    chooseModel("");
   }
   const ready = (host: SshHost) => {
     remember(host);
@@ -292,11 +304,14 @@ export function NewAgent({
                 harnesses={harnesses}
                 harness={harness}
                 model={model}
+                effort={effort}
                 onHarness={(id) => {
+                  if (harness === id) return;
                   setHarness(id);
-                  setModel("");
+                  chooseModel("");
                 }}
-                onModel={setModel}
+                onModel={chooseModel}
+                onEffort={setEffort}
               />
             </>
           )}
@@ -349,6 +364,8 @@ export function BrainPicker({
   harnesses,
   harness,
   model,
+  effort,
+  onEffort,
   onHarness,
   onModel,
   onBrainsChanged,
@@ -356,6 +373,8 @@ export function BrainPicker({
   harnesses: BrainStatus[] | null;
   harness: string;
   model: string;
+  effort: string;
+  onEffort: (level: string) => void;
   onHarness: (id: string) => void;
   onModel: (id: string) => void;
   onBrainsChanged: () => void;
@@ -428,7 +447,7 @@ export function BrainPicker({
         </Problem>
       ) : null}
       {selected && !selected.disabled && signIn?.kind !== "signed_out" ? (
-        <ModelPicker harness={harness} value={model} onChange={onModel} />
+        <ModelPicker harness={harness} value={model} onChange={onModel} effort={effort} onEffort={onEffort} />
       ) : null}
     </div>
   );
@@ -438,12 +457,18 @@ export function ModelPicker({
   harness,
   value,
   onChange,
+  effort,
+  onEffort,
+  disabled = false,
   inline = false,
 }: {
   harness: string;
   value: string;
   onChange: (id: string) => void;
-  /** In a settings row: just the control, no label. */
+  effort: string;
+  onEffort: (level: string) => void;
+  disabled?: boolean;
+  /** In settings, render each control in its own group row. */
   inline?: boolean;
 }) {
   const { t } = useI18n();
@@ -451,11 +476,14 @@ export function ModelPicker({
     kind: "unsupported",
   });
 
-  const wrap = (control: React.ReactNode) =>
+  const wrap = (control: React.ReactNode, label: MessageKey = "create.model") =>
     inline ? (
-      control
+      <GroupRow>
+        <span className="min-w-0 flex-1">{t(label)}</span>
+        {control}
+      </GroupRow>
     ) : (
-      <Field label={t("create.model")} hint={value ? undefined : t("brain.defaultHint")}>
+      <Field label={t(label)} hint={label === "create.model" && !value ? t("brain.defaultHint") : undefined}>
         {control}
       </Field>
     );
@@ -468,7 +496,7 @@ export function ModelPicker({
   }
   if (list.kind === "unauthenticated") {
     return inline ? (
-      <span className="text-small text-amber">{t("brain.signedOut")}</span>
+      wrap(<span className="text-small text-amber">{t("brain.signedOut")}</span>)
     ) : (
       <Problem title={t("brain.signedOut")}>
         {t("brain.signedOutBody")}
@@ -477,13 +505,17 @@ export function ModelPicker({
     );
   }
   // "default" is Claude Code's own name for "whatever it would pick": that is our first option.
-  const models = list.kind === "ok" ? list.models.filter((m) => m.id !== "default") : [];
-  const fallback = list.kind === "ok" ? list.models.find((m) => m.isDefault) : undefined;
-  return wrap(
+  const all = list.kind === "ok" ? list.models : [];
+  const models = all.filter((m) => m.id !== "default");
+  const fallback = all.find((m) => m.isDefault);
+  const selected = value ? all.find((m) => m.id === value) : (fallback ?? all.find((m) => m.id === "default"));
+  const levels = selected?.disabled ? [] : (selected?.effortLevels ?? []);
+  const modelField = wrap(
     <Select
       aria-label={t("create.model")}
       className={inline ? "!w-[220px]" : ""}
       value={value}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">{fallback ? t("brain.defaultNamed", { name: fallback.name }) : t("brain.default")}</option>
@@ -495,4 +527,52 @@ export function ModelPicker({
       {value && !models.some((m) => m.id === value) ? <option value={value}>{value}</option> : null}
     </Select>,
   );
+  // Keep a saved override removable even when the harness no longer lists it.
+  if (!levels.length && !effort) return modelField;
+  const label = (level: string) => {
+    const key = effortLabels.get(level);
+    return key ? t(key) : level;
+  };
+  return (
+    <>
+      {modelField}
+      {wrap(
+        <Select
+          aria-label={t("effort.label")}
+          className={inline ? "!w-[220px]" : ""}
+          value={effort}
+          disabled={disabled}
+          onChange={(e) => onEffort(e.target.value)}
+        >
+          <option value="">{t("effort.inherit")}</option>
+          {levels.map((level) => (
+            <option key={level} value={level}>
+              {label(level)}
+            </option>
+          ))}
+          {effort && !levels.includes(effort) ? (
+            <option value={effort} disabled>
+              {label(effort)}
+            </option>
+          ) : null}
+        </Select>,
+        "effort.label",
+      )}
+    </>
+  );
 }
+
+// Display unfamiliar levels verbatim. Their native identifiers always go back unchanged.
+const effortLabels = new Map<string, MessageKey>([
+  ["off", "effort.off"],
+  ["none", "effort.none"],
+  ["minimal", "effort.minimal"],
+  ["low", "effort.low"],
+  ["medium", "effort.medium"],
+  ["high", "effort.high"],
+  ["xhigh", "effort.xhigh"],
+  ["max", "effort.max"],
+  ["ultra", "effort.ultra"],
+  ["persistent", "effort.persistent"],
+  ["auto", "effort.auto"],
+]);

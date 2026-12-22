@@ -1624,13 +1624,13 @@ function Brain({
   );
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
-  async function save(patch: { harness?: string; model?: string | null }) {
+  async function save(patch: Partial<Pick<AgentView, "harness" | "model" | "effort">>) {
     setState("saving");
     setError(null);
     try {
       await api.updateAgent(agent.id, patch);
+      await onSaved();
       setState("saved");
-      onSaved();
     } catch (e) {
       setError(errorText(t, e));
       setState("idle");
@@ -1668,15 +1668,15 @@ function Brain({
           </Select>
         </GroupRow>
         {current && !current.disabled ? (
-          <GroupRow>
-            <span className="min-w-0 flex-1">{t("create.model")}</span>
-            <ModelPicker
-              inline
-              harness={agent.harness}
-              value={agent.model ?? ""}
-              onChange={(id) => save({ model: id || null })}
-            />
-          </GroupRow>
+          <ModelPicker
+            inline
+            harness={agent.harness}
+            value={agent.model ?? ""}
+            effort={agent.effort ?? ""}
+            disabled={state === "saving"}
+            onChange={(id) => save({ model: id || null })}
+            onEffort={(level) => save({ effort: level || null })}
+          />
         ) : null}
       </Group>
       {missingCurrent ? (

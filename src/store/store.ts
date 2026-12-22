@@ -30,6 +30,7 @@ export interface Agent {
   avatar: string | null;
   harness: string;
   model: string | null;
+  effort: string | null;
   sessionId: string | null;
   status: AgentStatus;
   statusDetail: string | null;
@@ -336,14 +337,20 @@ export class Store {
 
   // ------------------------------------------------------------------ agents
 
-  createAgent(input: { name: string; slug: string; harness: string; model?: string | null }): Agent {
+  createAgent(input: {
+    name: string;
+    slug: string;
+    harness: string;
+    model?: string | null;
+    effort?: string | null;
+  }): Agent {
     const id = this.mint("agents", "a", 6);
     const t = this.now();
     this.db
       .prepare(
-        "INSERT INTO agents (id, slug, name, harness, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agents (id, slug, name, harness, model, effort, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(id, input.slug, input.name, input.harness, input.model ?? null, t, t);
+      .run(id, input.slug, input.name, input.harness, input.model ?? null, input.effort ?? null, t, t);
     return this.agent(id) as Agent;
   }
 
@@ -414,11 +421,11 @@ export class Store {
     );
   }
 
-  updateAgent(id: string, patch: { name?: string; harness?: string; model?: string | null }): void {
+  updateAgent(id: string, patch: Partial<Pick<Agent, "name" | "harness" | "model" | "effort">>): void {
     const sets: string[] = [];
     const values: (string | null)[] = [];
     for (const [column, value] of Object.entries(patch)) {
-      if (value === undefined || !["name", "harness", "model"].includes(column)) continue;
+      if (value === undefined || !["name", "harness", "model", "effort"].includes(column)) continue;
       sets.push(`${column} = ?`);
       values.push(value);
     }
@@ -2093,6 +2100,7 @@ function toAgent(r: Row): Agent {
     avatar: str(r.avatar),
     harness: String(r.harness),
     model: str(r.model),
+    effort: str(r.effort),
     sessionId: str(r.session_id),
     status: String(r.status) as AgentStatus,
     statusDetail: str(r.status_detail),

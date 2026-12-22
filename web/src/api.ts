@@ -186,6 +186,7 @@ export interface AgentView {
   avatar: string | null;
   harness: string;
   model: string | null;
+  effort: string | null;
   status: AgentStatus;
   statusDetail: string | null;
   /** With status "error": auth, quota, billing, model_unavailable, ... or null when unknown. */
@@ -392,6 +393,7 @@ export interface Model {
   id: string;
   name: string;
   isDefault?: boolean;
+  effortLevels?: string[];
   provider?: string;
   disabled?: string;
 }
@@ -570,14 +572,14 @@ export const api = {
   answerJob: (id: string, value: string) => call("POST", `/v1/admin/jobs/${id}/answer`, { value }),
   cancelJob: (id: string) => call("DELETE", `/v1/admin/jobs/${id}`),
   models: (harness: string) => call<ModelList>("GET", `/v1/admin/harnesses/${harness}/models`),
-  updateAgent: (id: string, patch: { name?: string; harness?: string; model?: string | null }) =>
+  updateAgent: (id: string, patch: Partial<Pick<AgentView, "name" | "harness" | "model" | "effort">>) =>
     call<AgentView>("PATCH", `/v1/admin/agents/${id}`, patch),
   platforms: (remote?: string) => call<PlatformInfo[]>("GET", "/v1/admin/platforms", undefined, remote),
   setup: (platform: Platform, remote?: string) =>
     call<SetupState>("GET", `/v1/admin/platforms/${platform}/setup`, undefined, remote),
   setupAction: (platform: Platform, action: string, remote?: string) =>
     call<SetupState>("POST", `/v1/admin/platforms/${platform}/setup/${action}`, undefined, remote),
-  createAgent: (input: { name: string; role: string; harness: string; model?: string }) =>
+  createAgent: (input: { name: string; role: string; harness: string; model?: string; effort?: string }) =>
     call<AgentView>("POST", "/v1/admin/agents", input),
   reorderAgents: (ids: string[]) => call<{ ids: string[] }>("PUT", "/v1/admin/agents/order", { ids }),
   setAvatar: (id: string, image: Blob) => call<AgentView>("PUT", `/v1/admin/agents/${id}/avatar`, image),

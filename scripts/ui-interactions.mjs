@@ -2086,10 +2086,11 @@ export async function reviewInteractions({
         );
         assert(
           await call(
-            (model) =>
-              [...document.querySelectorAll("main select")].every((s) => s.getAttribute("aria-label") === model) &&
-              !document.querySelector('input[placeholder="user@host"]'),
-            zh ? "模型" : "Model",
+            (labels) =>
+              [...document.querySelectorAll("main select")].every((s) =>
+                labels.includes(s.getAttribute("aria-label")),
+              ) && !document.querySelector('input[placeholder="user@host"]'),
+            zh ? ["模型", "思考强度"] : ["Model", "Reasoning effort"],
           ),
           "SSH controls visible for a local agent",
         );
@@ -2241,6 +2242,29 @@ export async function reviewInteractions({
           await call(() => JSON.parse(sessionStorage.getItem("mingle.ssh-installed")).host === "review-fixture"),
           "installation did not use the SSH config alias",
         );
+        const effort = zh ? "思考强度" : "Reasoning effort";
+        const model = zh ? "模型" : "Model";
+        const choose = (name, value) => {
+          const select = document.querySelector(`select[aria-label="${name}"]`);
+          select.value = value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        const selection = (name) => document.querySelector(`select[aria-label="${name}"]`)?.value;
+        await until(
+          "default model effort",
+          (name) => !!document.querySelector(`select[aria-label="${name}"] option[value="high"]`),
+          effort,
+        );
+        await call(choose, effort, "high");
+        await call(choose, model, "plain");
+        assert((await call(selection, effort)) == null, "effort shown on a model without levels");
+        await call(choose, model, "deep");
+        assert((await call(selection, effort)) === "", "effort leaked across models");
+        await call(choose, effort, "xhigh");
+        await call(
+          (name) => document.querySelector(`select[aria-label="${name}"]`).scrollIntoView({ block: "center" }),
+          effort,
+        );
         assert(await call(pageFits), "remote brain form overflows");
         await shot(`${localeName}-${width}-ssh-ready`);
         await call(setInput, "input[aria-label]", "Remote companion");
@@ -2261,6 +2285,23 @@ export async function reviewInteractions({
           ),
           "created agent used local harness",
         );
+        assert(
+          await call(() => JSON.parse(sessionStorage.getItem("mingle.ssh-created")).effort === "xhigh"),
+          "creation lost effort",
+        );
+        await goto(`/a/ssh_0123456789ab~remote-review`, labels);
+        await clickEl(await call(centerOfText, "header", '[role="radio"]', labels.settings));
+        await until("settings effort", (name) => !!document.querySelector(`select[aria-label="${name}"]`), effort);
+        await call(choose, effort, "high");
+        await until(
+          "saved effort",
+          (name) => document.querySelector(`select[aria-label="${name}"]:enabled`)?.value === "high",
+          effort,
+        );
+        assert(await call(pageFits), "brain settings overflow");
+        await shot(`${localeName}-${width}-ssh-effort`);
+        await call(choose, effort, "");
+        await until("clear effort", () => !sessionStorage.getItem("mingle.ssh-effort"));
         await call(() => sessionStorage.setItem("mingle.ssh-review", "offline"));
         await goto(`/a/ssh_0123456789ab~remote-review`, labels);
         await until(

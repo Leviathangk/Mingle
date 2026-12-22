@@ -894,12 +894,16 @@ export class Mingle {
    * Rename the agent or give it another brain. A new harness cannot resume the old one's
    * session, so it starts fresh (MEMORY.md carries what matters); a new model keeps it.
    */
-  async updateAgent(idOrSlug: string, patch: { name?: string; harness?: string; model?: string | null }) {
+  async updateAgent(idOrSlug: string, patch: Partial<Pick<Agent, "name" | "harness" | "model" | "effort">>) {
     const agent = this.agent(idOrSlug);
     const name = patch.name?.trim();
     if (patch.name !== undefined && !name) throw new MingleError("name_required", "give the agent a name");
     const harnessChanged = patch.harness !== undefined && patch.harness !== agent.harness;
+    const modelChanged = patch.model !== undefined && (patch.model || null) !== agent.model;
+    const effort =
+      patch.effort !== undefined ? patch.effort || null : harnessChanged || modelChanged ? null : agent.effort;
     this.store.updateAgent(agent.id, {
+      effort,
       ...(name ? { name } : {}),
       ...(patch.harness !== undefined ? { harness: patch.harness } : {}),
       ...(patch.model !== undefined ? { model: patch.model || null } : {}),
@@ -909,9 +913,10 @@ export class Mingle {
       // A different brain can be a different account: its quota scope changes with it.
       this.rescope(agent.id);
     }
-    const brainChanged = harnessChanged || (patch.model !== undefined && (patch.model || null) !== agent.model);
-    // The name is in the appended system prompt too, so either change reopens the session.
-    if (brainChanged || (name && name !== agent.name)) await this.runtimes.get(agent.id)?.restart();
+    const runtime = this.runtimes.get(agent.id);
+    // A change of effort alone can wait until the work in progress finishes.
+    if (harnessChanged || modelChanged || (name && name !== agent.name)) await runtime?.restart();
+    else if (effort !== agent.effort) await runtime?.refresh();
     return this.agent(agent.id);
   }
 
@@ -950,14 +955,26 @@ export class Mingle {
     if (file && AVATAR_FILE.test(file)) rmSync(join(this.options.paths.avatars, file), { force: true });
   }
 
-  createAgent(input: { name: string; role: string; harness: string; model?: string | null }): Agent {
+  createAgent(input: {
+    name: string;
+    role: string;
+    harness: string;
+    model?: string | null;
+    effort?: string | null;
+  }): Agent {
     const name = input.name.trim();
     if (!name) throw new MingleError("name_required", "give the agent a name");
     const base = slugify(name);
     let slug = base;
     for (let i = 2; this.store.agent(slug) || existsSync(join(this.options.paths.agents, slug)); i++)
       slug = `${base}-${i}`;
-    const agent = this.store.createAgent({ name, slug, harness: input.harness, model: input.model ?? null });
+    const agent = this.store.createAgent({
+      name,
+      slug,
+      harness: input.harness,
+      model: input.model ?? null,
+      effort: input.effort ?? null,
+    });
     createHome(this.homeDir(agent), name, input.role);
     this.addRuntime(agent).start();
     const local = this.ensureLocalChat(agent.id);

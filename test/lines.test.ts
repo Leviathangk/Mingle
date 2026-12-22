@@ -24,6 +24,43 @@ const fromOf = (input: string) => input.match(/\[task=t\w+ from=(m\w+)/)?.[1] as
 const taskOf = (input: string) => input.match(/\[task=(t\w+)/)?.[1] as string;
 
 describe("lines", () => {
+  it("finishes the active turn and applies a new effort to the next session and parallel task", async () => {
+    const gate = Promise.withResolvers<void>();
+    const opened: (string | null)[] = [];
+    current = await rig(
+      async (t) => {
+        if (isLine(t)) {
+          await runCli(env(t), ["task", "done", taskOf(t.input)], "Checked.");
+          return;
+        }
+        await gate.promise;
+        const id = messageIds(t.input)[0] as string;
+        await runCli(env(t), ["task", "run", "Check", "--from", id], "Check in parallel.");
+        await runCli(env(t), ["message", "reply", id], "Started.");
+      },
+      {
+        wrap: (h) => ({
+          ...h,
+          open: ({ effort, ...options }, events) => {
+            opened.push(effort ?? null);
+            return h.open(options, events);
+          },
+        }),
+      },
+    );
+    const { agentId, mingle, channel } = current;
+    channel.receive({ text: "Check this" });
+    try {
+      await until(() => current?.turns.length === 1);
+      await mingle.updateAgent(agentId, { effort: "high" });
+      expect(opened).toEqual([null]);
+    } finally {
+      gate.resolve();
+    }
+    await until(() => channel.sent.some((m) => m.text === "Started.") && opened.length >= 3);
+    expect(opened).toEqual([null, "high", "high"]);
+  });
+
   it("works on a long task beside the main session, answers in the chat, and takes follow-ups", async () => {
     const front: string[] = [];
     const line: string[] = [];
