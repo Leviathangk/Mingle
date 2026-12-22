@@ -3,6 +3,10 @@
 Each version's section is its release notes, and what the update window shows.
 Releases are cut as described in [docs/releasing.md](docs/releasing.md).
 
+## 0.4.25
+
+- Each agent can now choose its reasoning effort, both when creating it and in **Settings → Brain**. The menu only offers the levels the selected model supports, and leaving it unset keeps the harness's own setting. Changing only the effort lets a reply in progress finish first; switching the model or harness clears the old choice. The `mingle agent create` CLI accepts `--effort` too.
+
 ## 0.4.24
 
 - When an agent's main conversation is idle but background tasks are still running or queued, the console sidebar, page header, desktop menu and `mingle` CLI now show the working indicator with the running and queued count, instead of a misleading "Idle". Paused, offline and unreachable agents no longer show stale counts.
