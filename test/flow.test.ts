@@ -1407,6 +1407,53 @@ describe("admin API (console)", () => {
 });
 
 describe("agent settings", () => {
+  it("validates effort per model, reopens the same conversation and clears overrides on brain changes", async () => {
+    const opens: { effort?: string | null; resume?: string | null }[] = [];
+    current = await rig(async () => {}, {
+      wrap: (h) => ({
+        ...h,
+        available: async () => [...(await h.available()), { id: "other", name: "Other" }],
+        models: async () => ({
+          kind: "ok",
+          models: [
+            { id: "default", name: "Default", effortLevels: ["low", "high"] },
+            { id: "deep", name: "Deep", effortLevels: ["xhigh"] },
+            { id: "plain", name: "Plain" },
+          ],
+        }),
+        open: ({ effort, ...options }, events) => {
+          // The scripted runtime itself does not take effort.
+          opens.push({ effort: effort ?? null, resume: options.resume ?? null });
+          return h.open(options, events);
+        },
+      }),
+    });
+    const { admin, agentId, mingle } = current;
+    const path = `/v1/admin/agents/${agentId}`;
+    const resume = await until(() => mingle.agent(agentId).sessionId);
+    expect(mingle.agent(agentId).effort).toBeNull();
+    const changed = await admin("PATCH", path, { effort: "high" });
+    expect(changed.json).toMatchObject({ effort: "high", sessionId: resume });
+    expect(opens.at(-1)).toEqual({ effort: "high", resume });
+    expect((await admin("PATCH", path, { model: "plain", effort: "high" })).json).toMatchObject({
+      error: "effort_unavailable",
+    });
+    expect(mingle.agent(agentId)).toMatchObject({ model: null, effort: "high" });
+    expect((await admin("PATCH", path, { name: "New name" })).json).toMatchObject({ effort: "high" });
+    expect((await admin("PATCH", path, { model: "deep" })).json).toMatchObject({ effort: null });
+    expect((await admin("PATCH", path, { effort: "xhigh" })).json).toMatchObject({ effort: "xhigh" });
+    expect((await admin("PATCH", path, { effort: null })).json).toMatchObject({ effort: null });
+    expect(opens.at(-1)?.effort).toBeNull();
+    await admin("PATCH", path, { effort: "xhigh" });
+    expect((await admin("PATCH", path, { harness: "other", model: null })).json).toMatchObject({ effort: null });
+    const create = { name: "Second", harness: "scripted", model: "deep" };
+    expect((await admin("POST", "/v1/admin/agents", { ...create, effort: "low" })).status).toBe(400);
+    expect(mingle.store.agents()).toHaveLength(1);
+    const second = await admin("POST", "/v1/admin/agents", { ...create, effort: "xhigh" });
+    expect(second.json).toMatchObject({ effort: "xhigh", model: "deep" });
+    await until(() => opens.at(-1)?.effort === "xhigh");
+  });
+
   it("renames the agent and changes its model; a new model keeps the session", async () => {
     current = await rig(async () => {});
     const { mingle, agentId } = current;

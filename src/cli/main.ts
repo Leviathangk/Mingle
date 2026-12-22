@@ -53,6 +53,7 @@ const OPTIONS = {
   name: { type: "string" },
   harness: { type: "string" },
   model: { type: "string" },
+  effort: { type: "string" },
   role: { type: "string" },
   "role-file": { type: "string" },
   "remove-home": { type: "boolean" },
@@ -786,6 +787,7 @@ async function adminCommand(group: string, action: string | undefined, args: str
         name,
         harness,
         model: flags.model,
+        effort: flags.effort,
         role,
       });
       print(agent, () => `created ${agent.name} (${agent.slug}), home ${agent.home}`);
@@ -1133,7 +1135,7 @@ For the owner:
   mingle proxy [system|off|set <url>]      show or change outbound network proxy settings
   mingle status                            agents and their connections
   mingle harnesses                         harnesses installed on this computer
-  mingle agent create --name <n> --harness <id> [--model <m>] [--role <text> | --role-file <path>]
+  mingle agent create --name <n> --harness <id> [--model <m>] [--effort <level>] [--role <text> | --role-file <path>]
   mingle agent role <agent>                replace ROLE.md from standard input
   mingle agent stop <agent>                stop what it is doing now
   mingle agent pause <agent>               stop it and take no messages until resumed

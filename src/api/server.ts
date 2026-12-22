@@ -1507,6 +1507,18 @@ export function createApi(mingle: Mingle): Hono<Env> {
     if (found.disabled) throw new MingleError(found.disabled.code, found.disabled.reason);
   };
 
+  // Native levels differ by model. Reject an invalid choice before it can break startup.
+  const requireEffort = async (harness: string, model: string | null, effort: string) => {
+    const list = await mingle.harnessModels(harness);
+    if (list.kind === "ok") {
+      const selected = model
+        ? list.models.find((m) => m.id === model)
+        : (list.models.find((m) => m.isDefault) ?? list.models.find((m) => m.id === "default"));
+      if (!selected?.disabled && selected?.effortLevels?.includes(effort)) return;
+    }
+    throw new MingleError("effort_unavailable", "Choose a reasoning effort supported by this model or leave it unset.");
+  };
+
   app.put("/v1/admin/agents/order", async (c) => {
     const body = await c.req.json<{ ids?: unknown }>().catch(() => null);
     if (
@@ -1520,8 +1532,9 @@ export function createApi(mingle: Mingle): Hono<Env> {
   });
 
   app.post("/v1/admin/agents", async (c) => {
-    const body = await c.req.json<{ name: string; role?: string; harness: string; model?: string }>();
+    const body = await c.req.json<{ name: string; role?: string; harness: string; model?: string; effort?: string }>();
     await requireHarness(body.harness);
+    if (body.effort != null) await requireEffort(body.harness, body.model ?? null, body.effort);
     return c.json(
       agentView(
         mingle.createAgent({
@@ -1529,6 +1542,7 @@ export function createApi(mingle: Mingle): Hono<Env> {
           role: body.role ?? "",
           harness: body.harness,
           model: body.model ?? null,
+          effort: body.effort ?? null,
         }),
       ),
     );
@@ -1537,12 +1551,21 @@ export function createApi(mingle: Mingle): Hono<Env> {
   app.get("/v1/admin/agents/:id", (c) => c.json(agentView(mingle.agent(c.req.param("id")))));
 
   app.patch("/v1/admin/agents/:id", async (c) => {
-    const body = await c.req.json<{ name?: string; harness?: string; model?: string | null }>();
-    // A model-only change still opens the session on the current harness.
-    if (body.harness !== undefined || body.model !== undefined) {
-      await requireHarness(body.harness ?? mingle.agent(c.req.param("id")).harness);
+    const body = await c.req.json<Partial<Pick<Agent, "name" | "harness" | "model" | "effort">>>();
+    const id = c.req.param("id");
+    if (body.harness !== undefined || body.model !== undefined || body.effort !== undefined) {
+      const agent = mingle.agent(id);
+      const harness = body.harness ?? agent.harness;
+      await requireHarness(harness);
+      if (body.effort != null) {
+        await requireEffort(harness, body.model === undefined ? agent.model : body.model, body.effort);
+        // A slow model probe must not apply an old choice to a different brain.
+        const latest = mingle.agent(id);
+        if (latest.harness !== agent.harness || latest.model !== agent.model)
+          throw new MingleError("effort_unavailable", "The model changed. Choose the reasoning effort again.", 409);
+      }
     }
-    return c.json(agentView(await mingle.updateAgent(c.req.param("id"), body)));
+    return c.json(agentView(await mingle.updateAgent(id, body)));
   });
 
   /** The picture as the raw request body: PNG, JPEG or WebP, judged by its bytes. */

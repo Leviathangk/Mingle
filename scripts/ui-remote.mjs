@@ -3,7 +3,7 @@ export const REMOTE_MOCK = `(() => {
   const real = window.fetch.bind(window);
   const host = { id: "ssh_0123456789ab", host: "developer@remote-development-machine.example", home: "/home/developer/.mingle-remote", reachable: true };
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  const agent = (base, mode) => ({ ...base, id: host.id + "~a-review", slug: host.id + "~remote-review", name: "Remote companion", harness: host.id + "~scripted", harnessName: "Remote test brain", avatar: null, status: "idle", statusDetail: null, statusFailure: null, hasReplied: true, home: host.home + "/agents/remote-review", connections: [], requests: [], remote: { ...host, reachable: mode !== "offline" } });
+  const agent = (base, mode) => ({ ...base, id: host.id + "~a-review", slug: host.id + "~remote-review", name: "Remote companion", model: null, effort: sessionStorage.getItem("mingle.ssh-effort"), harness: host.id + "~scripted", harnessName: "Remote test brain", avatar: null, status: "idle", statusDetail: null, statusFailure: null, hasReplied: true, home: host.home + "/agents/remote-review", connections: [], requests: [], remote: { ...host, reachable: mode !== "offline" } });
   window.fetch = async (input, init) => {
     const mode = sessionStorage.getItem("mingle.ssh-review");
     if (!mode) return real(input, init);
@@ -53,7 +53,18 @@ export const REMOTE_MOCK = `(() => {
     if (path.includes(host.id)) {
       if (mode === "offline") return json({ error: "ssh_unavailable" }, 503);
       if (path.includes("/sign-in")) return json({ kind: "unknown" });
-      if (path.includes("/models")) return json({ kind: "unsupported" });
+      if (path.endsWith("/harnesses")) return json([{ id: host.id + "~scripted", name: "Remote test brain" }]);
+      if (path.includes("/models")) return json({ kind: "ok", models: [
+        { id: "default", name: "Default", effortLevels: ["low", "high"] },
+        { id: "plain", name: "Plain" },
+        { id: "deep", name: "Deep", effortLevels: ["medium", "xhigh"] },
+      ] });
+      if (path.endsWith("~a-review") && method === "PATCH") {
+        const { effort } = JSON.parse(init.body);
+        if (effort) sessionStorage.setItem("mingle.ssh-effort", effort);
+        else sessionStorage.removeItem("mingle.ssh-effort");
+        return json(agent(JSON.parse(sessionStorage.getItem("mingle.ssh-base")), mode));
+      }
       if (path.endsWith("/work")) return json({ tasks: [], reminders: [] });
       return json([]);
     }

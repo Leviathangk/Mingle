@@ -330,6 +330,7 @@ export class Lines {
     const options = {
       harness: agent.harness,
       model: agent.model,
+      effort: agent.effort,
       cwd: dir,
       appendSystemPrompt: this.deps.manual(agent, task),
       env: { ...this.deps.baseEnv?.(), ...own, ...this.deps.env(agent, task) },

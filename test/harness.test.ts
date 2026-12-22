@@ -294,6 +294,31 @@ describe("account usage", () => {
   });
 });
 
+describe("model effort", () => {
+  it("publishes native levels and passes the selection to new and resumed sessions", async () => {
+    const { runtime, sessionSpy } = opencodeAt("2.4.0");
+    const models = [
+      { id: "deep", displayName: "Deep", default: true as const, effortLevels: ["low", "custom"] },
+      { id: "plain" },
+    ];
+    const harness = oarHarness({ require: () => ({ ...runtime, listModels: async () => ({ kind: "ok", models }) }) });
+    expect(await harness.models?.("opencode")).toEqual({
+      kind: "ok",
+      models: [
+        { id: "deep", name: "Deep", isDefault: true, effortLevels: ["low", "custom"] },
+        { id: "plain", name: "plain" },
+      ],
+    });
+    const base = { harness: "opencode", cwd: cwd(), appendSystemPrompt: PROMPT, env: ENV };
+    await harness.open({ ...base, effort: "low" }, events);
+    await harness.open({ ...base, model: "deep", effort: "custom", resume: "s-fixture" }, events);
+    await harness.open({ ...base, effort: null }, events);
+    expect(sessionSpy.mock.calls[0]?.[1]).toMatchObject({ effort: "low" });
+    expect(sessionSpy.mock.calls[1]?.[1]).toMatchObject({ model: "deep", effort: "custom", resume: "s-fixture" });
+    expect(sessionSpy.mock.calls[2]?.[1]).not.toHaveProperty("effort");
+  });
+});
+
 describe("opencode", () => {
   it.each(["1.19.5", "opencode v1.19.5", "2.4.0", "opencode v2.4.0", "2.0.30", "development", undefined])(
     "enables OpenCode %s",
