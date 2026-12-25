@@ -3,6 +3,10 @@
 Each version's section is its release notes, and what the update window shows.
 Releases are cut as described in [docs/releasing.md](docs/releasing.md).
 
+## 0.4.26
+
+- In Feishu groups, an agent's reply is no longer preceded by "recalled a message". Mingle used to delete its progress card once the answer went out, and Feishu showed that to everyone as a recall. Now, in a group with no other bot, the progress card turns into the answer. Where another bot is in the group, there is no progress card: the "OnIt" reaction shows the agent at work, and the answer arrives as one message that bots can read too.
+
 ## 0.4.25
 
 - Each agent can now choose its reasoning effort, both when creating it and in **Settings → Brain**. The menu only offers the levels the selected model supports, and leaving it unset keeps the harness's own setting. Changing only the effort lets a reply in progress finish first; switching the model or harness clears the old choice. The `mingle agent create` CLI accepts `--effort` too.
