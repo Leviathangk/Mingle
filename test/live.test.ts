@@ -793,3 +793,38 @@ describe("live replies the platform stops taking", () => {
     }
   });
 });
+
+describe("chats that take no live reply", () => {
+  it("leaves the answer to the outbox and stops rendering progress (MING-280)", async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const reactions: string[] = [];
+      const connection = {
+        react: async (_chat: unknown, _id: string, state: string) => void reactions.push(state),
+        startLive: async () => {
+          asked++;
+          return undefined;
+        },
+      } as unknown as ChannelConnection;
+      const replies = new LiveReplies();
+      replies.open({
+        messageId: "m1",
+        agentId: "a1",
+        platform: "feishu",
+        chat: { platformId: "oc_1", kind: "group" },
+        platformMessageId: "om_1",
+        senderId: "ou_1",
+        connection,
+      });
+      replies.activity("a1", "tool", "Bash");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(asked).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await replies.answer("m1", "答案")).toBeUndefined();
+      expect(reactions).toEqual(["processing", "done"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

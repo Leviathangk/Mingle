@@ -324,6 +324,11 @@ export class LiveReplies {
         .catch((error) => {
           this.log(`live reply could not start: ${(error as Error).message}`);
           return undefined;
+        })
+        .then((live) => {
+          // No live reply here (none could start, or the chat takes none): nothing to keep moving.
+          if (!live) clearInterval(entry.tick);
+          return live;
         });
       // Keep the elapsed time moving even while nothing else happens.
       entry.tick = setInterval(() => this.schedule(entry), TICK_MS);
@@ -401,10 +406,6 @@ export class LiveReplies {
     void Promise.resolve(entry.inFlight)
       .then(() => entry.live)
       .then(async (live) => {
-        if (outcome === "answered" && live?.cancel) {
-          await live.cancel().catch(() => {});
-          return;
-        }
         const result = live ? await live.finish(`*${note}*`).catch(() => undefined) : undefined;
         // No live reply, or it could not be finished (QQ's stream window, a refused frame):
         // a failure still reaches the person, as its own message.
