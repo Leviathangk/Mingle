@@ -132,6 +132,8 @@ const HISTORY_LIMIT = 50;
 
 /** How long a read of the app's granted scopes stays fresh. */
 const SCOPES_TTL_MS = 15_000;
+/** How long whether another bot is in a group is trusted before it is looked up again. */
+const OTHER_BOTS_TTL_MS = 5 * 60_000;
 
 /** Feishu bot activate_status 2 means the tenant has the app enabled. Anything else waits for an admin. */
 const ACTIVE = 2;
@@ -317,6 +319,35 @@ export function feishuChannel(options: FeishuOptions = {}): Channel {
       let closed = false;
       let approvalTimer: NodeJS.Timeout | undefined;
       const chatNames = new Map<string, string | undefined>();
+      /** Whether another bot is in a group, by chat ID, and when that was looked up. */
+      const otherBots = new Map<string, { yes: boolean; at: number }>();
+      /**
+       * Another bot is in the group (or it could not be told): it would read a CardKit 2.0 card
+       * only as Feishu's "please upgrade the client" placeholder.
+       */
+      const hasOtherBots = async (chatId: string): Promise<boolean> => {
+        const known = otherBots.get(chatId);
+        if (known && Date.now() - known.at < OTHER_BOTS_TTL_MS) return known.yes;
+        const raw = channel?.rawClient;
+        if (!raw) return true;
+        const yes = await raw
+          .request<{ code?: number; data?: { items?: { bot_id?: string }[] } }>({
+            method: "GET",
+            url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/bots`,
+          })
+          // A failed lookup counts as another bot: the answer then stays readable by everyone.
+          .then(
+            (r) =>
+              (r.code ?? 0) !== 0 ||
+              (r.data?.items ?? []).some(
+                (item) => item.bot_id && item.bot_id !== bot.id && item.bot_id !== credentials.appId,
+              ),
+          )
+          .catch(() => true);
+        if (otherBots.size > 2000) otherBots.delete(otherBots.keys().next().value as string);
+        otherBots.set(chatId, { yes, at: Date.now() });
+        return yes;
+      };
       /** Reaction IDs of the processing emoji, so it can be swapped for DONE. */
       const reactions = new Map<string, string>();
       const userNames = new Map<string, string | undefined>();
@@ -635,54 +666,25 @@ export function feishuChannel(options: FeishuOptions = {}): Channel {
           if (id && state === "processing") reactions.set(platformMessageId, id);
         },
 
-        async startLive(chat: ChatRef, options: LiveOptions): Promise<LiveReply> {
+        async startLive(chat: ChatRef, options: LiveOptions): Promise<LiveReply | undefined> {
           if (!channel) throw new Error("the Feishu connection is not ready");
           const current = channel;
           // A comment thread takes no cards: the answer goes out as a reply of its own.
           if (parseThread(chat.platformId)) throw new Error("a document comment cannot be a live reply");
           const inGroupThread = groupThread(chat.platformId);
+          // Feishu hides CardKit 2.0 card bodies from other bots behind a "please upgrade the client"
+          // placeholder, so where another bot is in the group the answer has to be a message of its
+          // own. A card shown while working would then have to be deleted, and Feishu shows every
+          // member that as "recalled a message" (MING-280): no card there, the OnIt reaction alone
+          // shows the agent at work. Elsewhere the card turns into the answer, so nothing is deleted.
+          if (chat.kind !== "dm" && (await hasOtherBots(inGroupThread?.chat ?? chat.platformId))) return undefined;
           const card = await openCard(current.rawClient, options.replyTo, options.initial, Boolean(inGroupThread));
-          const deleteCard = async () => {
-            if (!card.messageId) {
-              await card.close();
-              return;
-            }
-            try {
-              ok(await current.rawClient.im.v1.message.delete({ path: { message_id: card.messageId } }));
-            } catch {
-              await card.close();
-            }
-          };
           const mention = options.mention ? `<at id=${options.mention}></at> ` : "";
           return {
             update: async (markdown) => {
               await card.push(markdown).catch(() => {});
             },
-            ...(chat.kind !== "dm" ? { cancel: deleteCard } : {}),
             finish: async (markdown, mentions) => {
-              // Feishu's event and message APIs hide CardKit 2.0 card bodies from other bots
-              // behind a "please upgrade client" placeholder. In groups and group threads,
-              // send the final answer as a `post` message (readable by all bots and people)
-              // and remove the temporary progress card.
-              if (chat.kind !== "dm") {
-                const chatId = inGroupThread?.chat ?? chat.platformId;
-                const leadPost =
-                  options.mention && !mentions?.some((m) => m.id === options.mention)
-                    ? `<at user_id="${options.mention}"></at> `
-                    : "";
-                const postText = `${leadPost}${postMentions(markdown, mentions)}`;
-                const sent = await current
-                  .send(
-                    chatId,
-                    { markdown: postText },
-                    { replyTo: options.replyTo, ...(inGroupThread ? { replyInThread: true } : {}) },
-                  )
-                  .catch(() => undefined);
-                if (sent) {
-                  await deleteCard();
-                  return { kind: "sent", platformId: sent.messageId };
-                }
-              }
               // The asker is mentioned up front, unless the answer already names them.
               const lead = mentions?.some((m) => m.id === options.mention) ? "" : mention;
               const text = `${lead}${renderMentions(markdown, mentions, (m) => `<at id=${m.id}></at>`)}`;
